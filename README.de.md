@@ -9,8 +9,10 @@ auf dem Score von [isitwokeornot.com](https://isitwokeornot.com/).
 - Fünf Stufen, exakt die offiziellen von isitwokeornot.com: **0–19** nicht
   woke, **20–39** leicht woke, **40–59** woke, **60–79** sehr woke,
   **80–100** extrem woke. Zwei Farbpaletten zur Auswahl (`BADGE_COLOR_SCHEME`)
-- Matching läuft über die TMDb-ID, die sowohl Plex als auch isitwokeornot.com
-  pro Titel führen
+- Matching läuft über die IDs, die sowohl Plex als auch isitwokeornot.com pro
+  Titel führen: die TMDb-ID, wo die Review-Seite eine nennt, sonst die IMDb-ID
+  (isitwokeornot.com verlinkt TMDb nur bei Titeln mit Streaming-Angebot, IMDb
+  auf jeder Seite)
 - Bei Serien wird auch jede Staffel gebadged (mit dem Score der Serie, auf dem
   eigenen Staffel-Poster) - nicht nur die Serie selbst, damit beim Reinklicken
   in eine Serie keine unbebadgten Staffel-Kacheln auftauchen. Einzelne
@@ -443,7 +445,7 @@ in der [README des Companions](https://github.com/Jake-double-one/isitwokeornot-
   Cache-Skript nicht auf 0 setzen). Normale (nicht-vollständige) Score-Syncs
   fragen dank `<lastmod>` aus der Sitemap nur neue/geänderte Reviews erneut ab
   – auf Wunsch des Betreibers, um wiederholte Läufe schlank zu halten. Eine
-  Review-Seite ohne verwertbaren Score (kein Review-Block, keine TMDb-ID, ein
+  Review-Seite ohne verwertbaren Score (kein Review-Block, weder TMDb- noch IMDb-ID, ein
   HTTP-Fehler) wird als solche gemerkt und erst wieder abgefragt, wenn die
   Sitemap eine Änderung meldet – frühestens aber nach einer Woche. Sonst
   würde sie bei jedem Lauf erneut als „neu" gelten. Links

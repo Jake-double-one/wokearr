@@ -73,13 +73,13 @@ def _age_last_check(bsc, seconds):
 
 
 def test_page_that_was_incomplete_when_first_fetched_is_picked_up_soon(bsc):
-    """A review page fetched minutes after it was published, before its TMDb
-    link was there: the next attempt comes after an hour, not after a week."""
+    """A review page fetched minutes after it was published, before its
+    review was there: the next attempt comes after an hour, not after a week."""
     url = "https://isitwokeornot.com/movie/example-movie"
     sitemap = [(url, _iso(120))]
     cache = {}
-    assert _run(bsc, sitemap, lambda u, lm: (None, "no_tmdb_id"), cache) == [url]
-    assert _run(bsc, sitemap, lambda u, lm: (None, "no_tmdb_id"), cache) == []   # same hour: left alone
+    assert _run(bsc, sitemap, lambda u, lm: (None, "no_review"), cache) == [url]
+    assert _run(bsc, sitemap, lambda u, lm: (None, "no_review"), cache) == []   # same hour: left alone
     _age_last_check(bsc, 3700)
     assert _run(bsc, sitemap, lambda u, lm: _result(u, lm, "movie:1", "Example Movie", 80), cache) == [url]
     assert cache["movie:1"]["score"] == 80
@@ -113,7 +113,7 @@ def test_record_from_an_older_version_heals_without_waiting_a_week(bsc):
     old_page = "https://isitwokeornot.com/movie/example-old"
     now = time.time()
     bsc.URL_STATE_FILE.write_text(json.dumps({
-        url: {"lastmod": _iso(2 * 86400 + 120), "status": "no_tmdb_id", "checked": now - 2 * 86400},
+        url: {"lastmod": _iso(2 * 86400 + 120), "status": "no_review", "checked": now - 2 * 86400},
         # failing for months: stays on the weekly rhythm
         old_page: {"lastmod": _iso(90 * 86400), "status": "no_review", "checked": now - 2 * 86400},
     }))
@@ -144,7 +144,7 @@ def test_score_changes_reported(bsc):
     with patch.object(bsc, "get_title_urls", return_value=[("https://isitwokeornot.com/movie/example-movie", "b")]), \
          patch.object(bsc, "extract_one", side_effect=lambda u, lm: _result(u, lm, "movie:1", "Example Movie", 81)):
         bsc.build_cache(cache, changes=changes)
-    assert changes == [{"key": "movie:1", "title": "Example Movie", "old": 72, "new": 81}]
+    assert changes == [{"key": "movie:1", "title": "Example Movie", "imdb_id": None, "old": 72, "new": 81}]
 
 
 def test_sitemap_retry_then_error(bsc):

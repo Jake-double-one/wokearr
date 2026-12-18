@@ -409,11 +409,65 @@ def get_plex():
     return PlexServer(PLEX_URL, PLEX_TOKEN)
 
 
-def tmdb_id_from_item(item):
-    for guid in getattr(item, "guids", []):
-        if guid.id.startswith("tmdb://"):
-            return guid.id.split("tmdb://", 1)[1]
+def _guid_from_item(item, scheme: str, pattern: str) -> str | None:
+    """The first of the item's guids with this scheme whose value looks the
+    way that ID does - anything else is skipped, never used as a key."""
+    for guid in getattr(item, "guids", None) or []:
+        value = getattr(guid, "id", None)
+        if isinstance(value, str) and value.startswith(scheme) and re.fullmatch(pattern, value[len(scheme):]):
+            return value[len(scheme):]
     return None
+
+
+def tmdb_id_from_item(item):
+    return _guid_from_item(item, "tmdb://", r"\d+")
+
+
+def imdb_id_from_item(item):
+    return _guid_from_item(item, "imdb://", r"tt\d+")
+
+
+def _plex_title_keys(prefix: str, item) -> list[str]:
+    """The cache keys a Plex title could be filed under, best first: by its
+    TMDb ID, by its IMDb ID. Empty if Plex knows neither."""
+    return [f"{prefix}:{ident}" for ident in (tmdb_id_from_item(item), imdb_id_from_item(item)) if ident]
+
+
+def _imdb_index(cache: dict) -> dict:
+    """(media type, IMDb ID) -> cache key, for every review that names its
+    IMDb ID. If two entries name the same one, the one filed under a TMDb
+    ID stays."""
+    index = {}
+    for key, entry in cache.items():
+        imdb_id = entry.get("imdb_id") if isinstance(entry, dict) else None
+        if not imdb_id:
+            continue
+        prefix, _, title_id = key.partition(":")
+        slot = (prefix, imdb_id)
+        if slot not in index or (index[slot].partition(":")[2].startswith("tt") and not title_id.startswith("tt")):
+            index[slot] = key
+    return index
+
+
+def find_score(cache: dict, by_imdb: dict, prefix: str, item) -> tuple[str | None, dict | None]:
+    """(cache key, entry) of a Plex title's review, (None, None) without one.
+
+    By TMDb ID where the review page names one. isitwokeornot.com only does
+    that for titles with a streaming offer, though - every page names the
+    IMDb ID, and Plex knows both, so that is the second way to the same
+    review (by_imdb: see _imdb_index). The media type has to agree either
+    way: a movie never gets a show's score."""
+    tmdb_id = tmdb_id_from_item(item)
+    if tmdb_id:
+        key = f"{prefix}:{tmdb_id}"
+        if isinstance(cache.get(key), dict):
+            return key, cache[key]
+    imdb_id = imdb_id_from_item(item)
+    if imdb_id:
+        key = by_imdb.get((prefix, imdb_id))
+        if key and isinstance(cache.get(key), dict):
+            return key, cache[key]
+    return None, None
 
 
 # UTM parameters on links to review pages on isitwokeornot.com, so the
@@ -979,7 +1033,10 @@ def _report_score_changes(changes: list) -> list:
     library = _load_library_index()
     relevant = []
     for change in sorted(changes, key=lambda c: (c.get("title") or "").lower()):
-        in_library = change["key"] in library
+        # The library index holds each Plex title under both of its IDs
+        prefix = change["key"].partition(":")[0]
+        in_library = change["key"] in library or (
+            bool(change.get("imdb_id")) and f"{prefix}:{change['imdb_id']}" in library)
         log_score.info("Score changed: %s (%s) %s -> %s%s", change.get("title") or "?", change["key"],
                        change["old"], change["new"], " [in your library]" if in_library else "")
         if in_library:
@@ -1054,14 +1111,15 @@ def sync_library(log=None) -> dict:
     # show's match instead of being looked up independently.
     titled_entries = []
     matched_titles = 0  # movies/shows only - seasons inherit and would inflate this
-    library_index = set()  # every title in Plex as a cache key, scored or not
+    library_index = set()  # every title in Plex as its possible cache keys, scored or not
+    by_imdb = _imdb_index(cache)
     for rk, (item, prefix) in library.items():
-        tmdb_id = tmdb_id_from_item(item)
-        if not tmdb_id:
-            log_plex.debug("%s: no TMDb ID in Plex, can't be matched.", item.title)
+        title_keys = _plex_title_keys(prefix, item)
+        if not title_keys:
+            log_plex.debug("%s: neither a TMDb nor an IMDb ID in Plex, can't be matched.", item.title)
             continue
-        library_index.add(f"{prefix}:{tmdb_id}")
-        entry = cache.get(f"{prefix}:{tmdb_id}")
+        library_index.update(title_keys)
+        _, entry = find_score(cache, by_imdb, prefix, item)
         if not entry:
             continue
         titled_entries.append((rk, item, entry))
@@ -1200,9 +1258,9 @@ def push_pending_to_plex(log=None, progress=None, force: bool = False, rating_ke
 
     pushed_state = _load_state_file(PUSHED_STATE_FILE)
     to_push = []
+    by_imdb = _imdb_index(cache)
     for rk, (item, prefix) in selection.items():
-        tmdb_id = tmdb_id_from_item(item)
-        entry = cache.get(f"{prefix}:{tmdb_id}") if tmdb_id else None
+        _, entry = find_score(cache, by_imdb, prefix, item)
         if not entry:
             continue
         if force or pushed_state.get(rk) != _state_value(entry["score"]):
@@ -1290,21 +1348,31 @@ def refresh_titles(log=None, progress=None, rating_keys=()) -> dict:
     changes = []
     refreshed = 0
     for rk, (item, prefix) in selection.items():
-        tmdb_id = tmdb_id_from_item(item)
-        key = f"{prefix}:{tmdb_id}" if tmdb_id else None
-        entry = cache.get(key) if key else None
+        key, entry = find_score(cache, _imdb_index(cache), prefix, item)
         url = (entry or {}).get("url") or ""
         if not entry or not bsc.is_review_url(url):
             _emit(log, log_score, "refresh.no_review", level=logging.WARNING, title=_display_title(item))
             continue
         result, status = bsc.extract_one(url, entry.get("lastmod"))
-        if result is None or result["key"] != key:
+        if result is not None and result["key"] != key:
+            # Filed under its other ID now (the page's TMDb link appeared or
+            # went) - still this title if the IMDb ID is the same and nobody
+            # else holds that key
+            same_title = bool(result.get("imdb_id")) and result["imdb_id"] == entry.get("imdb_id")
+            taken = cache.get(result["key"], {}).get("url") not in (None, url)
+            if not same_title or taken:
+                result, status = None, "id_changed"
+        if result is None:
             _emit(log, log_score, "refresh.fetch_failed", level=logging.WARNING, title=_display_title(item),
-                  status=status if result is None else "tmdb_id_changed")
+                  status=status)
             continue
         if result["score"] != entry.get("score"):
-            changes.append({"key": key, "title": result.get("title") or entry.get("title"),
+            changes.append({"key": result["key"], "title": result.get("title") or entry.get("title"),
+                            "imdb_id": result.get("imdb_id"),
                             "old": entry.get("score"), "new": result["score"]})
+        if result["key"] != key:
+            cache.pop(key, None)
+            key = result["key"]
         cache[key] = {k: v for k, v in result.items() if k != "key"}
         refreshed += 1
         log_score.info("Refreshed: %s (%s) %s%%", result.get("title") or "?", key, result["score"])
@@ -1718,13 +1786,11 @@ def api_library():
             return jsonify({"demo": False, "items": _library_cache["items"]})
 
     cache = load_cache()
+    by_imdb = _imdb_index(cache)
     plex = get_plex()
     items = []
     for rk, (it, prefix) in _current_library_items(plex).items():
-        tmdb_id = tmdb_id_from_item(it)
-        if not tmdb_id:
-            continue
-        entry = cache.get(f"{prefix}:{tmdb_id}")
+        _, entry = find_score(cache, by_imdb, prefix, it)
         if not entry:
             continue
         items.append({

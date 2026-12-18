@@ -3,6 +3,31 @@
 All notable changes to Wokearr, newest first. Version numbers match the image
 tags on `ghcr.io/jake-double-one/wokearr`.
 
+## [Unreleased]
+
+### Fixed
+- **Titles with a score on isitwokeornot.com were missing in Wokearr.**
+  Wokearr matched a review to a Plex title by its TMDb ID only - and a
+  review page names that ID only through its "where to watch" link, which
+  titles without a streaming offer don't have. In a sample of 100 review
+  pages, 35 had no TMDb ID; their scores were fetched and then dropped.
+  Every page names the IMDb ID, though, and Plex knows it too. So:
+  - a review page without a TMDb ID is now kept under its IMDb ID;
+  - a Plex title is looked up by its TMDb ID first and by its IMDb ID
+    second. The media type still has to agree: a movie never gets a show's
+    score.
+
+  In that sample the matched titles went from 65 to 100. Only titles with a
+  score are listed and badged, as before - there are just no more gaps
+  among them.
+
+### Upgrade note
+Nothing to do. The first score update after the upgrade fetches the review
+pages given up on so far once more (up to about 40 % of all pages, a few
+minutes), and the titles found that way get their badge with the next
+push. With notifications for changes turned on, that run reports them as
+newly badged titles.
+
 ## [v0.7.0] – 2026-11-26
 
 ### Changed

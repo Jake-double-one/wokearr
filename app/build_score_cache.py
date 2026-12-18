@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-Builds a local cache of TMDb ID -> woke score by fetching all title URLs from
-isitwokeornot.com's sitemap and reading their JSON-LD "Review" block.
+Builds a local cache of title ID -> woke score by fetching all title URLs from
+isitwokeornot.com's sitemap and reading their JSON-LD "Review" block. A
+title is filed under its TMDb ID ("movie:1084242") or, for a page that
+doesn't name one, under its IMDb ID ("movie:tt26443597").
 
 Result: score_cache.json in the same folder, format:
 {
@@ -189,6 +191,12 @@ def clean_title(value) -> str | None:
     return value[:MAX_TITLE_LENGTH] or None
 
 
+def media_type_from_url(url: str) -> str | None:
+    """"movie" or "tv" from a review page's address (/movie/<slug>, /tv/<slug>)."""
+    parts = urlsplit(url).path.strip("/").split("/")
+    return parts[0] if len(parts) == 2 and parts[0] in ("movie", "tv") else None
+
+
 def extract_one(url: str, lastmod: str | None) -> tuple[dict | None, str]:
     """Fetches one review page. Returns (entry, status); entry is None unless
     status is "ok". The status is kept per URL (see URL_STATE_FILE) so a page
@@ -214,22 +222,30 @@ def extract_one(url: str, lastmod: str | None) -> tuple[dict | None, str]:
         if review is None:
             return None, "no_review"
 
+        # Which title this is. The page links its TMDb entry only through
+        # its "where to watch" link, so a title without streaming offers has
+        # no TMDb ID here - but every page links its IMDb entry. Two
+        # different IMDb IDs on one page would be a guess: then none counts.
         tmdb_match = re.search(r"themoviedb\.org/(movie|tv)/(\d+)", html)
-        imdb_match = re.search(r"imdb\.com/title/(tt\d+)", html)
-        if not tmdb_match:
-            return None, "no_tmdb_id"
+        imdb_ids = set(re.findall(r"imdb\.com/title/(tt\d{5,10})\b", html))
+        imdb_id = imdb_ids.pop() if len(imdb_ids) == 1 else None
+        if tmdb_match:
+            media_type, title_id = tmdb_match.group(1), tmdb_match.group(2)
+        else:
+            media_type, title_id = media_type_from_url(url), imdb_id
+            if not media_type or not title_id:
+                return None, "no_id"
         score = parse_score(review["reviewRating"]["ratingValue"])
         if score is None:
             return None, "bad_review"
         item = review.get("itemReviewed")
 
-        media_type, tmdb_id = tmdb_match.group(1), tmdb_match.group(2)
         slug = url.rstrip("/").rsplit("/", 1)[-1]
         return {
-            "key": f"{media_type}:{tmdb_id}",
+            "key": f"{media_type}:{title_id}",
             "title": clean_title(item.get("name")) if isinstance(item, dict) else None,
             "score": score,
-            "imdb_id": imdb_match.group(1) if imdb_match else None,
+            "imdb_id": imdb_id,
             "slug": slug,
             "media_type": media_type,
             "url": url,
@@ -329,8 +345,9 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
     one-off full refetch just because of missing lastmod history.
 
     The attempt is tracked per URL in URL_STATE_FILE, not just via the cache
-    entries: a page that yields no usable score (no Review block, no TMDb ID,
-    an HTTP error, or a second review page for a TMDb ID we already have)
+    entries: a page that yields no usable score (no Review block, neither a
+    TMDb nor an IMDb ID, an HTTP error, or a second review page for an ID we
+    already have)
     never lands in the cache, and would otherwise count as "new" and be
     re-fetched on every single run, forever. Such URLs are retried with a
     growing pause - an hour at first, doubling up to FAILED_RETRY_DAYS days
@@ -372,6 +389,11 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
                     return True
                 known_lastmod = known_lastmod_by_url[url]
             else:
+                if record.get("status") == "no_tmdb_id":
+                    # Written before titles could be filed under their IMDb
+                    # ID: the page may well have a score for us now. Fetched
+                    # once; it comes back as "ok" or under another status.
+                    return True
                 if record.get("status") != "ok":
                     checked = record.get("checked") or 0
                     if now - checked >= _retry_pause(record):
@@ -400,24 +422,39 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
             if on_progress:
                 on_progress(done, total)
 
+    # Which entry belongs to which page so far - a page keeps exactly one
+    # entry, also when it is filed under another ID than last time
+    key_by_url = {}
+    for known_key, entry in cache.items():
+        if isinstance(entry, dict) and entry.get("url"):
+            key_by_url.setdefault(entry["url"], known_key)
+
     # Applied in URL order, not in the order the threads happened to finish, so
-    # that a TMDb ID claimed by two review pages always resolves the same way.
+    # that an ID claimed by two review pages always resolves the same way.
     for url, lastmod, result, status in sorted(results, key=lambda r: r[0]):
         if result:
             key = result["key"]
             if cache.get(key, {}).get("url") not in (None, url):
-                # Two review pages share one TMDb ID - only one of them can own
+                # Two review pages share one ID - only one of them can own
                 # the cache entry, so note the other as a known duplicate
                 # instead of re-fetching it on every run.
-                status = "duplicate_tmdb_id"
+                status = "duplicate_id"
             else:
-                old = cache.get(key)
+                previous_key = key_by_url.get(url)
+                old = cache.get(key) or cache.get(previous_key)
                 if old is None:
                     log.debug("New review: %s (%s) %s%%", result.get("title") or "?", key, result["score"])
                 elif old.get("score") != result["score"] and changes is not None:
                     changes.append({"key": key, "title": result.get("title") or old.get("title"),
+                                    "imdb_id": result.get("imdb_id"),
                                     "old": old.get("score"), "new": result["score"]})
+                if previous_key not in (None, key):
+                    # The page's TMDb link appeared (or went): same title,
+                    # filed under its other ID from now on
+                    log.debug("Review moved: %s -> %s (%s)", previous_key, key, url)
+                    cache.pop(previous_key, None)
                 cache[key] = {k: v for k, v in result.items() if k != "key"}
+                key_by_url[url] = key
         if status != "ok":
             unresolved[status] = unresolved.get(status, 0) + 1
             log.debug("No usable score (%s): %s", status, url)

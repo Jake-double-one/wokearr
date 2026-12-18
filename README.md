@@ -9,8 +9,10 @@ on the score from [isitwokeornot.com](https://isitwokeornot.com/).
 - Five bands, matching the official ones from isitwokeornot.com: **0–19**
   not woke, **20–39** slightly woke, **40–59** woke, **60–79** very woke,
   **80–100** super woke. Two color palettes to choose from (`BADGE_COLOR_SCHEME`)
-- Matching runs on the TMDb ID that both Plex and isitwokeornot.com keep per
-  title
+- Matching runs on the IDs that both Plex and isitwokeornot.com keep per
+  title: the TMDb ID where the review page names one, the IMDb ID otherwise
+  (isitwokeornot.com links TMDb only for titles with a streaming offer, IMDb
+  on every page)
 - For shows, every season gets badged too (with the show's score, on that
   season's own poster) - not just the show itself, so browsing into a show
   doesn't hit unbadged season tiles. Individual episode thumbnails are left
@@ -423,7 +425,7 @@ Independent of Wokearr - install either one or both. Setup is in the
   delay to 0). Normal (non-full) score syncs only re-fetch new/changed
   reviews thanks to the sitemap's `<lastmod>` - at the operator's request, to
   keep repeated runs lean. A review page that yields no usable score (no
-  Review block, no TMDb ID, an HTTP error) is remembered as such and only
+  Review block, neither a TMDb nor an IMDb ID, an HTTP error) is remembered as such and only
   retried once the sitemap reports a change, or after a week at the earliest -
   otherwise it would count as "new" and be re-fetched on every single run.
   Links to review pages in the UI carry UTM

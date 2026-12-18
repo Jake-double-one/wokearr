@@ -3,7 +3,7 @@
 All notable changes to Wokearr, newest first. Version numbers match the image
 tags on `ghcr.io/jake-double-one/wokearr`.
 
-## [Unreleased]
+## [v0.7.1] – 2026-12-18
 
 ### Fixed
 - **Titles with a score on isitwokeornot.com were missing in Wokearr.**
@@ -27,6 +27,10 @@ pages given up on so far once more (up to about 40 % of all pages, a few
 minutes), and the titles found that way get their badge with the next
 push. With notifications for changes turned on, that run reports them as
 newly badged titles.
+
+### Changed
+- Dependencies updated: certifi 2026.11.20, charset-normalizer 3.5.3,
+  idna 3.21.
 
 ## [v0.7.0] – 2026-11-26
 
@@ -534,6 +538,7 @@ Note: the tag `v0.2` points at the same commit as `v0.2.2` – an accidental
 duplicate, not a separate release.
 
 [Unreleased]: https://github.com/Jake-double-one/wokearr/compare/v0.5.0...main
+[v0.7.1]: https://github.com/Jake-double-one/wokearr/compare/v0.7.0...v0.7.1
 [v0.7.0]: https://github.com/Jake-double-one/wokearr/compare/v0.6.1...v0.7.0
 [v0.6.1]: https://github.com/Jake-double-one/wokearr/compare/v0.6.0...v0.6.1
 [v0.6.0]: https://github.com/Jake-double-one/wokearr/compare/v0.5.0...v0.6.0

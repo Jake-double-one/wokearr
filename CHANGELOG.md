@@ -42,7 +42,14 @@ tags on `ghcr.io/jake-double-one/wokearr`.
   score matching, Plex, posters, run protocol, web). Nothing changes in
   behaviour or configuration.
 - The German README lists `PUID`/`PGID` in the table of settings, like the
-  English one.
+  English one, and the screenshot in both READMEs shows the current top bar.
+- Dependencies updated: croniter 8.0.1, urllib3 2.8.1, idna 3.22. urllib3
+  2.8.1 closes four security issues in reading responses, among them two
+  ways a server could make a download use up memory. One thing to know
+  about croniter 8: a stepped day of month combined with a restricted day
+  of week (`0 0 */5 * 1`) now runs when either matches, like every other
+  pair of day fields. Ordinary schedules run at exactly the same times as
+  before.
 - The dependency audit can leave out an advisory that verifiably doesn't
   concern Wokearr (`.github/audit-ignore.txt`, each entry with its reason).
   An entry only counts for the exact version pinned and lapses with the

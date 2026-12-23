@@ -113,9 +113,11 @@ def test_record_from_an_older_version_heals_without_waiting_a_week(bsc):
     old_page = "https://isitwokeornot.com/movie/example-old"
     now = time.time()
     bsc.URL_STATE_FILE.write_text(json.dumps({
-        url: {"lastmod": _iso(2 * 86400 + 120), "status": "no_review", "checked": now - 2 * 86400},
+        url: {"lastmod": _iso(2 * 86400 + 120), "status": "no_review", "checked": now - 2 * 86400,
+              "parser": bsc.PARSER_VERSION},
         # failing for months: stays on the weekly rhythm
-        old_page: {"lastmod": _iso(90 * 86400), "status": "no_review", "checked": now - 2 * 86400},
+        old_page: {"lastmod": _iso(90 * 86400), "status": "no_review", "checked": now - 2 * 86400,
+                   "parser": bsc.PARSER_VERSION},
     }))
     state = json.loads(bsc.URL_STATE_FILE.read_text())
     sitemap = [(u, state[u]["lastmod"]) for u in (url, old_page)]
@@ -134,7 +136,8 @@ def test_transient_failure_is_retried_on_the_next_run(bsc):
 
 def test_unreadable_lastmod_keeps_the_weekly_rhythm_for_old_records(bsc):
     url = "https://isitwokeornot.com/movie/example-movie"
-    bsc.URL_STATE_FILE.write_text(json.dumps({url: {"lastmod": "1", "status": "no_review", "checked": time.time() - 86400}}))
+    bsc.URL_STATE_FILE.write_text(json.dumps({url: {"lastmod": "1", "status": "no_review", "checked": time.time() - 86400,
+                                                    "parser": bsc.PARSER_VERSION}}))
     assert _run(bsc, [(url, "1")], lambda u, lm: (None, "no_review")) == []
 
 

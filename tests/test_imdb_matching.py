@@ -124,7 +124,9 @@ def test_pages_given_up_on_for_lacking_a_tmdb_id_are_fetched_again_right_away(bs
     now = time.time()
     bsc.URL_STATE_FILE.write_text(json.dumps({
         url: {"lastmod": "2026-01-01", "status": "no_tmdb_id", "checked": now - 60, "failed_since": now - 90 * 86400},
-        other: {"lastmod": "2026-01-01", "status": "no_review", "checked": now - 60, "failed_since": now - 90 * 86400},
+        # ... while one this version has already looked at keeps its pause
+        other: {"lastmod": "2026-01-01", "status": "no_review", "checked": now - 60, "failed_since": now - 90 * 86400,
+                "parser": bsc.PARSER_VERSION},
     }))
     cache = {}
     sitemap = [(url, "2026-01-01"), (other, "2026-01-01")]

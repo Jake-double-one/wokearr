@@ -6,6 +6,22 @@ tags on `ghcr.io/jake-double-one/wokearr`.
 ## [Unreleased]
 
 ### Fixed
+- **Scores stopped updating after isitwokeornot.com changed its pages.**
+  Since 19 December 2026 the review pages no longer carry their score in
+  the structured data Wokearr read it from. Every page fetched since then
+  ended as unreadable: scores that changed on the site stayed at their old
+  value in Wokearr, and newly reviewed titles got no badge - without any
+  error, because a page without a readable score counted as an ordinary
+  result. Now:
+  - the score is read from the two places the page still states it, the
+    review text and the page description. One is enough; if both are there
+    they have to agree - a score is never guessed;
+  - pages an earlier version couldn't read are fetched once more on the
+    first score update after the upgrade, so the missed changes arrive on
+    their own;
+  - if a score update fetches 20 pages or more and can't read a single one,
+    that is now a failed score update: marked in the run protocol and, with
+    notifications on, reported - instead of passing as a quiet run.
 - **A half-written score database stopped Wokearr for good.** The files in
   `/data` were overwritten in place. A container stopped at that moment, or
   a full disk, could leave a truncated `score_cache.json` - and from then on

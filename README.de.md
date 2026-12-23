@@ -99,6 +99,7 @@ reicht in Portainer **Stacks -> wokearr -> Pull and redeploy** (zieht das
 | `AUTH_USERNAME` / `AUTH_PASSWORD` | bei `basic`/`forms` | – | Die Zugangsdaten, gemeinsam für `basic` und `forms`. Statt `AUTH_PASSWORD` kann `AUTH_PASSWORD_FILE` auf eine Datei zeigen (Docker Secrets) |
 | `TRUSTED_PROXIES` | nein | leer | Reverse Proxys, deren `X-Forwarded-For` den echten Client nennt – Adressen oder Netze, kommagetrennt (z. B. `172.18.0.0/16`). Nur relevant mit Anmeldung hinter einem Proxy, siehe [Anmeldung](#anmeldung) |
 | `LOG_LEVEL` | nein | `INFO` | Ausführlichkeit des Container-Logs: `DEBUG` \| `INFO` \| `WARNING` \| `ERROR`. `DEBUG` ergänzt eine Zeile pro Titel (siehe [Container-Log](#container-log)) |
+| `PUID` / `PGID` | nein | `1000` | Benutzer/Gruppe, unter denen Wokearr läuft und denen die Dateien in `/data` gehören. `PUID=0` läuft als root. Siehe [Betrieb ohne root](#ohne-root-ausführen) |
 
 \* Ohne diese beiden Variablen läuft die App im Demo-Modus.
 

@@ -41,3 +41,9 @@ def test_static_files_are_versioned_by_content(make_app):
             digest = hashlib.sha256((wa.Path(wa.app.static_folder) / name).read_bytes()).hexdigest()[:10]
             assert f'/static/{name}?v={digest}' in html, (path, name)
         assert wa.app.test_client().get(f"/static/{name}?v=anything").status_code == 200
+
+
+def test_more_menu_can_be_closed_from_the_keyboard(make_app):
+    wa = make_app()
+    script = open(wa.app.static_folder + "/app.js", encoding="utf-8").read()
+    assert '"Escape"' in script and 'MORE_MENU.querySelector("summary").focus()' in script

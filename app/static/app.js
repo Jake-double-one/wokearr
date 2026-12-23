@@ -374,13 +374,20 @@ async function loadLibrary() {
   render();
 }
 
-// The "More" menu closes once an entry was chosen, or on a click elsewhere
+// The "More" menu closes once an entry was chosen, on a click elsewhere, or
+// with Escape - which hands the focus back to the button that opened it
 const MORE_MENU = document.getElementById("more-menu");
 MORE_MENU.querySelectorAll(".menu-item").forEach(btn => {
   btn.addEventListener("click", () => MORE_MENU.removeAttribute("open"));
 });
 document.addEventListener("click", (e) => {
   if (!MORE_MENU.contains(e.target)) MORE_MENU.removeAttribute("open");
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && MORE_MENU.hasAttribute("open")) {
+    MORE_MENU.removeAttribute("open");
+    MORE_MENU.querySelector("summary").focus();
+  }
 });
 
 // "Update all": the autopilot's run, started by hand - the three stages,

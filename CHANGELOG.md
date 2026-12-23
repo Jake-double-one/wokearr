@@ -3,6 +3,31 @@
 All notable changes to Wokearr, newest first. Version numbers match the image
 tags on `ghcr.io/jake-double-one/wokearr`.
 
+## [Unreleased]
+
+### Fixed
+- **A half-written score database stopped Wokearr for good.** The files in
+  `/data` were overwritten in place. A container stopped at that moment, or
+  a full disk, could leave a truncated `score_cache.json` - and from then on
+  the grid, the Plex comparison and the score update all failed until
+  someone deleted the file by hand. Now:
+  - every file in `/data` is written next to its final place and moved
+    there in one step, so the previous version stays complete until the
+    new one is;
+  - a score database that can't be read is set aside as
+    `score_cache.json.unreadable`, said once in the log, and filled again
+    by the next ordinary score update - no full rebuild to ask for.
+- The **More** menu closes with Escape and hands the focus back to its
+  button.
+
+### Changed
+- The German README lists `PUID`/`PGID` in the table of settings, like the
+  English one.
+- The dependency audit can leave out an advisory that verifiably doesn't
+  concern Wokearr (`.github/audit-ignore.txt`, each entry with its reason).
+  An entry only counts for the exact version pinned and lapses with the
+  next update of that package.
+
 ## [v0.7.1] – 2026-12-18
 
 ### Fixed

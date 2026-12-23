@@ -32,6 +32,7 @@ import requests
 
 import os
 
+import storage
 from logsetup import get_logger, setup_logging
 
 log = get_logger("score-sync")
@@ -312,18 +313,12 @@ def _retry_pause(record: dict) -> float:
 def load_url_state() -> dict:
     """Per-URL record of the last fetch attempt: {url: {lastmod, status,
     checked}}, plus failed_since while the URL yields no usable score."""
-    if not URL_STATE_FILE.exists():
-        return {}
-    try:
-        state = json.loads(URL_STATE_FILE.read_text(encoding="utf-8"))
-        return state if isinstance(state, dict) else {}
-    except (json.JSONDecodeError, OSError):
-        return {}
+    return storage.read_json(URL_STATE_FILE, {})
 
 
 def save_url_state(state: dict) -> None:
     try:
-        URL_STATE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+        storage.write_json(URL_STATE_FILE, state)
     except OSError as e:
         log.warning("Could not write %s: %s", URL_STATE_FILE.name, e)
 
@@ -380,7 +375,13 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
         # Fall back to the cache entries for installs that don't have a
         # url_state.json yet - otherwise updating would trigger one full
         # refetch of everything already known.
-        known_lastmod_by_url = {e["url"]: e.get("lastmod") for e in cache.values() if e.get("url")}
+        entries_in_cache = [e for e in cache.values() if isinstance(e, dict)]
+        known_lastmod_by_url = {e["url"]: e.get("lastmod") for e in entries_in_cache if e.get("url")}
+        # Every entry names its page (entries from very early versions
+        # didn't): then a page marked as fetched whose entry is gone is one
+        # to fetch again - the database was lost or started over, see
+        # app.load_cache
+        entries_name_their_page = all(e.get("url") for e in entries_in_cache)
 
         def needs_fetch(url: str, lastmod: str | None) -> bool:
             record = url_state.get(url)
@@ -388,6 +389,8 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
                 if url not in known_lastmod_by_url:
                     return True
                 known_lastmod = known_lastmod_by_url[url]
+            elif record.get("status") == "ok" and entries_name_their_page and url not in known_lastmod_by_url:
+                return True
             else:
                 if record.get("status") == "no_tmdb_id":
                     # Written before titles could be filed under their IMDb
@@ -481,17 +484,17 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
 def main():
     setup_logging()
     cache = {}
-    if CACHE_FILE.exists():
-        cache = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+    cache = storage.read_json(CACHE_FILE, {})
+    if cache:
         log.info("Loaded existing cache (%d entries) - extending it.", len(cache))
 
     def on_progress(done, total):
         if done and done % 200 == 0:
             log.info("%d/%d processed, %d in cache", done, total, len(cache))
-            CACHE_FILE.write_text(json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8")
+            storage.write_json(CACHE_FILE, cache)
 
     cache, done = build_cache(cache, on_progress=on_progress)
-    CACHE_FILE.write_text(json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8")
+    storage.write_json(CACHE_FILE, cache)
     log.info("Done. %d titles newly processed, %d total in cache -> %s", done, len(cache), CACHE_FILE)
 
 

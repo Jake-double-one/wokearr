@@ -40,6 +40,7 @@ from logsetup import setup_logging, get_logger, redact, register_secret
 from auth import Auth
 import build_score_cache as bsc
 import notify
+import storage
 
 setup_logging()
 log_config = get_logger("config")
@@ -399,9 +400,31 @@ def demo_mode() -> bool:
 
 
 def load_cache() -> dict:
+    """The score database. A file that can't be parsed (it is written in one
+    step these days, but an older version, a full disk or a manual edit may
+    have left one) must not stop every run and the whole grid for good: it
+    is set aside and Wokearr starts with an empty database, which the next
+    score update fills again (see build_cache: reviews marked as fetched
+    but missing from the database are fetched once more)."""
     if not CACHE_FILE.exists():
         return {}
-    return json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+    try:
+        cache = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+        if isinstance(cache, dict):
+            return cache
+        problem = f"holds a {type(cache).__name__} instead of the table of titles"
+    except ValueError as e:
+        problem = _describe(e)
+    aside = CACHE_FILE.with_name(CACHE_FILE.name + ".unreadable")
+    try:
+        os.replace(CACHE_FILE, aside)
+    except FileNotFoundError:
+        return load_cache()  # another request was quicker
+    except OSError as e:
+        raise RuntimeError(f"{CACHE_FILE.name} is unreadable ({problem}) and can't be set aside: {e}") from e
+    log_score.error("Score database %s is unreadable (%s) - kept as %s. Starting with an empty database; "
+                    "the next score update fetches the reviews again.", CACHE_FILE.name, problem, aside.name)
+    return {}
 
 
 def get_plex():
@@ -606,7 +629,7 @@ def fetch_original_poster_bytes(plex, item) -> tuple[bytes | None, bool]:
             data = _poster_candidate_bytes(plex, p)
             if data is None or _is_own_badge(data) is True:
                 continue
-            cached.write_bytes(data)
+            storage.write_atomic(cached, data)
             return data, True
     except Exception:
         pass
@@ -616,7 +639,7 @@ def fetch_original_poster_bytes(plex, item) -> tuple[bytes | None, bool]:
     data = _plex_get(plex, item.thumb)
     # False, not "not True": an unreadable poster must not become the original either
     if _is_own_badge(data) is False:
-        cached.write_bytes(data)
+        storage.write_atomic(cached, data)
         return data, False
     return None, False
 
@@ -657,19 +680,14 @@ def cleanup_old_uploaded_posters(plex, item) -> int:
 
 
 def _load_state_file(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    return storage.read_json(path, {})
 
 
 def _record_state(path: Path, rating_key, value) -> None:
     with _state_lock:
         state = _load_state_file(path)
         state[str(rating_key)] = value
-        path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+        storage.write_json(path, state)
 
 
 def band_styles() -> dict:
@@ -727,13 +745,7 @@ def _prune_runs(runs: list) -> list:
 
 
 def load_runs() -> list:
-    if not RUN_HISTORY_FILE.exists():
-        return []
-    try:
-        runs = json.loads(RUN_HISTORY_FILE.read_text(encoding="utf-8"))
-        return runs if isinstance(runs, list) else []
-    except Exception:
-        return []
+    return storage.read_json(RUN_HISTORY_FILE, [], kind=list)
 
 
 # Stat keys in the order they're summarized in the container log's
@@ -793,7 +805,7 @@ def _record_run(trigger: str, started: datetime.datetime, stats: dict, errors: l
     try:
         with _state_lock:
             runs = _prune_runs(load_runs() + [entry])
-            RUN_HISTORY_FILE.write_text(json.dumps(runs, indent=2, ensure_ascii=False), encoding="utf-8")
+            storage.write_json(RUN_HISTORY_FILE, runs)
     except Exception as e:
         log_history.exception("Could not write run protocol: %s", e)
     return entry
@@ -1008,7 +1020,7 @@ def _emit(log, logger, key: str, level: int = logging.INFO, **kwargs) -> None:
 
 
 def _save_cache(cache: dict) -> None:
-    CACHE_FILE.write_text(json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8")
+    storage.write_json(CACHE_FILE, cache)
 
 
 def _load_library_index() -> set:
@@ -1020,7 +1032,7 @@ def _load_library_index() -> set:
 
 def _save_library_index(keys: set) -> None:
     try:
-        LIBRARY_INDEX_FILE.write_text(json.dumps(sorted(keys)), encoding="utf-8")
+        storage.write_json(LIBRARY_INDEX_FILE, sorted(keys), indent=None)
     except OSError as e:
         log_plex.warning("Could not write %s: %s", LIBRARY_INDEX_FILE.name, e)
 
@@ -1605,7 +1617,7 @@ def _scrub_run_history() -> None:
         cleaned = redact(raw)
         if cleaned != raw:
             json.loads(cleaned)  # never write back something that no longer parses
-            RUN_HISTORY_FILE.write_text(cleaned, encoding="utf-8")
+            storage.write_atomic(RUN_HISTORY_FILE, cleaned)
             log_history.warning("Removed credentials (e.g. the Plex token) from the stored run protocol. "
                                 "If notifications were enabled, they may have contained it as well - "
                                 "consider signing out all Plex devices to renew the token.")
@@ -1743,19 +1755,12 @@ def _poster_thumbnail(rating_key: str, original: Path) -> bytes:
     except Exception as e:
         log_plex.debug("No thumbnail for %s (%s) - serving the original.", original.name, _describe(e))
         return data
-    # Written next to its final place and moved there in one step, so a
-    # request arriving meanwhile never reads half a file
-    tmp = thumb.with_name(f".{thumb.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        tmp.write_bytes(small)
-        os.utime(tmp, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-        os.replace(tmp, thumb)
+        # In one step (see storage), so a request arriving meanwhile never
+        # reads half a file
+        storage.write_atomic(thumb, small, mtime_ns=stat.st_mtime_ns)
     except OSError as e:
         log_plex.debug("Could not store the thumbnail for %s: %s", original.name, e)
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
     return small
 
 

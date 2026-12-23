@@ -87,27 +87,27 @@ def _plex():
 @pytest.mark.parametrize("content", ['{"movie:1": {"title": "Example Movie", "sco', "", "[]", "null", "\x00\x00\x00"])
 def test_unreadable_score_database_is_set_aside_and_everything_keeps_running(make_app, content, caplog):
     wa = make_app(**PLEX)
-    wa.CACHE_FILE.write_text(content, encoding="utf-8")
-    with patch.object(wa, "get_plex", return_value=_plex()), patch.object(wa, "_release_date", return_value=None), \
-            patch.object(wa, "fetch_original_poster_bytes", return_value=(None, False)):
+    wa.config.CACHE_FILE.write_text(content, encoding="utf-8")
+    with patch.object(wa.plexlib, "get_plex", return_value=_plex()), patch.object(wa.plexlib, "_release_date", return_value=None), \
+            patch.object(wa.plexlib, "fetch_original_poster_bytes", return_value=(None, False)):
         client = wa.app.test_client()
         assert client.get("/").status_code == 200
         grid = client.get("/api/library")
         assert grid.status_code == 200 and grid.get_json()["items"] == []
-        assert wa.sync_library()["matched"] == 0
-    assert not wa.CACHE_FILE.exists()
-    assert (wa.DATA_DIR / "score_cache.json.unreadable").read_text(encoding="utf-8") == content
+        assert wa.pipeline.sync_library()["matched"] == 0
+    assert not wa.config.CACHE_FILE.exists()
+    assert (wa.config.DATA_DIR / "score_cache.json.unreadable").read_text(encoding="utf-8") == content
     said = [r.getMessage() for r in caplog.records if "unreadable" in r.getMessage()]
     assert len(said) == 1, "reported once, not on every request"
 
 
 def test_intact_score_database_is_left_alone(make_app):
     wa = make_app(**PLEX)
-    wa.CACHE_FILE.write_text('{"movie:1": {"title": "Example Movie", "score": 10}}', encoding="utf-8")
-    assert wa.load_cache() == {"movie:1": {"title": "Example Movie", "score": 10}}
-    assert wa.CACHE_FILE.exists() and not (wa.DATA_DIR / "score_cache.json.unreadable").exists()
-    wa.CACHE_FILE.unlink()
-    assert wa.load_cache() == {}
+    wa.config.CACHE_FILE.write_text('{"movie:1": {"title": "Example Movie", "score": 10}}', encoding="utf-8")
+    assert wa.scores.load_cache() == {"movie:1": {"title": "Example Movie", "score": 10}}
+    assert wa.config.CACHE_FILE.exists() and not (wa.config.DATA_DIR / "score_cache.json.unreadable").exists()
+    wa.config.CACHE_FILE.unlink()
+    assert wa.scores.load_cache() == {}
 
 
 def test_score_update_refills_a_lost_database_on_its_own(make_app):
@@ -120,7 +120,7 @@ def test_score_update_refills_a_lost_database_on_its_own(make_app):
     urls = [f"{SITE}/movie/example-{n}" for n in range(5)]
     now = time.time()
     bsc.URL_STATE_FILE.write_text(json.dumps({u: {"lastmod": "1", "status": "ok", "checked": now} for u in urls}))
-    wa.CACHE_FILE.write_text('{"movie:1": {"title": "Exam', encoding="utf-8")
+    wa.config.CACHE_FILE.write_text('{"movie:1": {"title": "Exam', encoding="utf-8")
     fetched = []
 
     def extract(url, lastmod):
@@ -130,11 +130,11 @@ def test_score_update_refills_a_lost_database_on_its_own(make_app):
                 "media_type": "movie", "url": url, "lastmod": lastmod}, "ok"
 
     with patch.object(bsc, "get_title_urls", return_value=[(u, "1") for u in urls]), patch.object(bsc, "extract_one", side_effect=extract):
-        stats = wa.score_sync(slot_reserved=True)
+        stats = wa.pipeline.score_sync(slot_reserved=True)
         assert sorted(fetched) == urls and stats["scores_updated"] == 5
-        assert len(wa.load_cache()) == 5
+        assert len(wa.scores.load_cache()) == 5
         fetched.clear()
-        wa.score_sync(slot_reserved=True)
+        wa.pipeline.score_sync(slot_reserved=True)
         assert fetched == [], "and then it is quiet again"
 
 
@@ -162,11 +162,11 @@ def test_partly_filled_database_is_completed_but_legacy_entries_cause_no_refetch
 
 def test_state_files_are_written_in_one_step(make_app):
     wa = make_app(**PLEX)
-    wa._record_state(wa.PUSHED_STATE_FILE, 7, [10, "x"])
+    wa.posters._record_state(wa.config.PUSHED_STATE_FILE, 7, [10, "x"])
     with patch.object(os, "replace", side_effect=OSError("disk full")):
         with pytest.raises(OSError):
-            wa._record_state(wa.PUSHED_STATE_FILE, 8, [20, "x"])
+            wa.posters._record_state(wa.config.PUSHED_STATE_FILE, 8, [20, "x"])
         with pytest.raises(OSError):
-            wa._save_cache({"movie:1": {"score": 1}})
-    assert wa._load_state_file(wa.PUSHED_STATE_FILE) == {"7": [10, "x"]}
-    assert not wa.CACHE_FILE.exists() and not [p for p in wa.DATA_DIR.iterdir() if p.name.endswith(".tmp")]
+            wa.scores._save_cache({"movie:1": {"score": 1}})
+    assert wa.posters._load_state_file(wa.config.PUSHED_STATE_FILE) == {"7": [10, "x"]}
+    assert not wa.config.CACHE_FILE.exists() and not [p for p in wa.config.DATA_DIR.iterdir() if p.name.endswith(".tmp")]

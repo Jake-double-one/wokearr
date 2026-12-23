@@ -37,6 +37,10 @@ tags on `ghcr.io/jake-double-one/wokearr`.
   button.
 
 ### Changed
+- Under the hood: the main program file had grown past 2000 lines and is
+  now seven modules by subject (settings, the stages and the autopilot,
+  score matching, Plex, posters, run protocol, web). Nothing changes in
+  behaviour or configuration.
 - The German README lists `PUID`/`PGID` in the table of settings, like the
   English one.
 - The dependency audit can leave out an advisory that verifiably doesn't

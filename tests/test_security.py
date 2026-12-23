@@ -23,7 +23,7 @@ def _failing_plex_request():
 
 def test_plex_token_not_in_error_records(make_app):
     wa = make_app(PLEX_URL="http://127.0.0.1:1", PLEX_TOKEN=TOKEN)
-    record = wa._error_record("push", _failing_plex_request())
+    record = wa.runlog._error_record("push", _failing_plex_request())
     assert TOKEN not in record["message"]
     assert "X-Plex-Token=[redacted]" in record["message"]
 
@@ -164,7 +164,7 @@ def test_finished_jobs_are_pruned(make_app):
 def test_invalid_poster_id_is_404(make_app):
     wa = make_app(PLEX_URL="http://plex.local:32400", PLEX_TOKEN=TOKEN)
     c = wa.app.test_client()
-    with patch.object(wa, "get_plex", side_effect=AssertionError("must not reach Plex")):
+    with patch.object(wa.plexlib, "get_plex", side_effect=AssertionError("must not reach Plex")):
         for bad in ("abc", "12a", "..", "1e5"):
             assert c.get(f"/api/poster/{bad}").status_code == 404, bad
 
@@ -176,7 +176,7 @@ def test_run_as_notice_only_when_entrypoint_fell_back_to_root(make_app):
 
     module = make_app(WOKEARR_RUN_AS_NOTICE="chown_failed", PUID="1000", PGID="1000")
     html = module.app.test_client().get("/").get_data(as_text=True)
-    assert "system-notice" in html and "1000:1000" in html and str(module.DATA_DIR) in html
+    assert "system-notice" in html and "1000:1000" in html and str(module.config.DATA_DIR) in html
 
     html = make_app(WOKEARR_RUN_AS_NOTICE="<script>").app.test_client().get("/").get_data(as_text=True)
     assert "system-notice" not in html
@@ -283,10 +283,10 @@ def test_plex_token_travels_as_a_header_not_in_the_url(make_app, tmp_path):
         calls.append((url, kw.get("headers") or {}))
         return _page("jpegdata")
 
-    with patch.object(wa, "get_plex", return_value=plex), patch.object(wa.requests, "get", side_effect=fake_get):
+    with patch.object(wa.plexlib, "get_plex", return_value=plex), patch.object(wa.requests, "get", side_effect=fake_get):
         assert wa.app.test_client().get("/api/poster/7").status_code == 200
-        wa._poster_candidate_bytes(plex, MagicMock(key="/library/metadata/7/thumb/2"))
-        wa.fetch_original_poster_bytes(plex, MagicMock(ratingKey=8, thumb="/library/metadata/8/thumb/1",
+        wa.plexlib._poster_candidate_bytes(plex, MagicMock(key="/library/metadata/7/thumb/2"))
+        wa.plexlib.fetch_original_poster_bytes(plex, MagicMock(ratingKey=8, thumb="/library/metadata/8/thumb/1",
                                                        posters=lambda: []))
     assert len(calls) == 3
     for url, headers in calls:
@@ -301,12 +301,12 @@ def test_poster_candidates_on_private_addresses_are_ignored(make_app):
         return [(None, None, None, None, (resolved.get(host, host), port))]
 
     fetched = []
-    with patch.object(wa.socket, "getaddrinfo", side_effect=fake_getaddrinfo), \
+    with patch.object(wa.plexlib.socket, "getaddrinfo", side_effect=fake_getaddrinfo), \
             patch.object(wa.requests, "get", side_effect=lambda url, **kw: fetched.append(url) or _page("img")):
         for key in ("http://evil.example/p.jpg", "https://meta.example/latest", "http://127.0.0.1:32400/x",
                     "https://user:pw@image.tmdb.org/x", "ftp://image.tmdb.org/x"):
-            assert wa._poster_candidate_bytes(MagicMock(), MagicMock(key=key)) is None, key
-        assert wa._poster_candidate_bytes(MagicMock(), MagicMock(key="https://image.tmdb.org/t/p/w500/a.jpg")) == b"img"
+            assert wa.plexlib._poster_candidate_bytes(MagicMock(), MagicMock(key=key)) is None, key
+        assert wa.plexlib._poster_candidate_bytes(MagicMock(), MagicMock(key="https://image.tmdb.org/t/p/w500/a.jpg")) == b"img"
     assert fetched == ["https://image.tmdb.org/t/p/w500/a.jpg"]
 
 
@@ -356,8 +356,8 @@ def test_jobs_run_one_at_a_time_and_a_flood_is_refused(make_app):
 
 def test_orphan_cleanup_waits_when_a_library_could_not_be_read(make_app):
     wa = make_app(PLEX_URL="http://plex.local:32400", PLEX_TOKEN=TOKEN, LIBRARY_SECTIONS="Filme,Serien")
-    (wa.ORIGINALS_DIR / "999.jpg").write_bytes(b"old")
-    (wa.THUMBS_DIR / "999.jpg").write_bytes(b"small")
+    (wa.config.ORIGINALS_DIR / "999.jpg").write_bytes(b"old")
+    (wa.config.THUMBS_DIR / "999.jpg").write_bytes(b"small")
     movie = MagicMock(ratingKey=1, title="A", guids=[MagicMock(id="tmdb://1")])
     movies = MagicMock(type="movie"); movies.all.return_value = [movie]
 
@@ -368,12 +368,12 @@ def test_orphan_cleanup_waits_when_a_library_could_not_be_read(make_app):
 
     plex = MagicMock()
     plex.library.section.side_effect = section
-    with patch.object(wa, "get_plex", return_value=plex):
-        stats = wa.sync_library()
-    assert stats["orphans_removed"] == 0 and (wa.ORIGINALS_DIR / "999.jpg").exists()
-    assert (wa.THUMBS_DIR / "999.jpg").exists()
+    with patch.object(wa.plexlib, "get_plex", return_value=plex):
+        stats = wa.pipeline.sync_library()
+    assert stats["orphans_removed"] == 0 and (wa.config.ORIGINALS_DIR / "999.jpg").exists()
+    assert (wa.config.THUMBS_DIR / "999.jpg").exists()
     plex.library.section.side_effect = lambda name: movies
-    with patch.object(wa, "get_plex", return_value=plex):
-        stats = wa.sync_library()
-    assert stats["orphans_removed"] == 1 and not (wa.ORIGINALS_DIR / "999.jpg").exists()
-    assert not (wa.THUMBS_DIR / "999.jpg").exists()   # the thumbnail goes with its original, uncounted
+    with patch.object(wa.plexlib, "get_plex", return_value=plex):
+        stats = wa.pipeline.sync_library()
+    assert stats["orphans_removed"] == 1 and not (wa.config.ORIGINALS_DIR / "999.jpg").exists()
+    assert not (wa.config.THUMBS_DIR / "999.jpg").exists()   # the thumbnail goes with its original, uncounted

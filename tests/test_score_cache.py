@@ -172,8 +172,8 @@ def test_sitemap_retry_then_error(bsc):
 def test_failed_sitemap_releases_cooldown(make_app):
     wa = make_app()
     import build_score_cache as module
-    wa.CACHE_REBUILD_COOLDOWN_SECONDS = 300
+    wa.config.CACHE_REBUILD_COOLDOWN_SECONDS = 300
     with patch.object(module, "get_title_urls", side_effect=module.SitemapError("down")):
         with pytest.raises(module.SitemapError):
-            wa.score_sync()
-    assert wa._reserve_rebuild_slot() == 0.0
+            wa.pipeline.score_sync()
+    assert wa.pipeline._reserve_rebuild_slot() == 0.0

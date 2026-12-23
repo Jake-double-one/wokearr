@@ -200,12 +200,12 @@ def test_the_run_reports_unreadable_pages_as_a_failed_score_update(make_app):
     bsc.SLEEP_SECONDS = 0
     urls = [(f"{SITE}/movie/example-{n}", "1") for n in range(25)]
     with patch.object(bsc, "get_title_urls", return_value=urls), patch.object(bsc, "extract_one", return_value=(None, "bad_review")), \
-            patch.object(wa, "sync_library", return_value={"matched": 3}), \
-            patch.object(wa, "push_pending_to_plex", return_value={"pushed": 0, "push_failed": 0}) as push, \
-            patch.object(wa.notify, "send", return_value=True) as send:
-        wa.autonomous_sync()
+            patch.object(wa.pipeline, "sync_library", return_value={"matched": 3}), \
+            patch.object(wa.pipeline, "push_pending_to_plex", return_value={"pushed": 0, "push_failed": 0}) as push, \
+            patch.object(wa.pipeline.notify, "send", return_value=True) as send:
+        wa.pipeline.autonomous_sync()
     assert push.called, "the Plex stages still run with the scores already known"
-    run = wa.load_runs()[-1]
+    run = wa.runlog.load_runs()[-1]
     assert run["error"] is True and run["errors"][0]["stage"] == "score_sync"
     assert "changed its pages" in run["errors"][0]["message"]
     assert send.called and send.call_args.kwargs["high_priority"] is True

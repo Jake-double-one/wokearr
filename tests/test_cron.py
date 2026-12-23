@@ -15,7 +15,7 @@ from croniter import croniter
 ])
 def test_impossible_day_becomes_last_day_of_month(make_app, configured, effective):
     app = make_app()
-    assert app._resolve_cron(configured) == effective
+    assert app.config._resolve_cron(configured) == effective
 
 
 @pytest.mark.parametrize("expression", [
@@ -26,12 +26,12 @@ def test_impossible_day_becomes_last_day_of_month(make_app, configured, effectiv
 ])
 def test_schedules_that_fire_stay_as_written(make_app, expression):
     app = make_app()
-    assert app._resolve_cron(expression) == expression
+    assert app.config._resolve_cron(expression) == expression
 
 
 def test_last_day_of_february_follows_leap_years(make_app):
     app = make_app()
-    it = croniter(app._resolve_cron("0 0 30 2 *"), datetime.datetime(2026, 11, 15))
+    it = croniter(app.config._resolve_cron("0 0 30 2 *"), datetime.datetime(2026, 11, 15))
     runs = [it.get_next(datetime.datetime).date().isoformat() for _ in range(3)]
     assert runs == ["2027-02-28", "2028-02-29", "2029-02-28"]
 
@@ -39,7 +39,7 @@ def test_last_day_of_february_follows_leap_years(make_app):
 def test_startup_uses_the_corrected_schedule_and_says_so(make_app, caplog):
     with caplog.at_level(logging.WARNING, logger="wokearr"):
         app = make_app(AUTO_SYNC_CRON="0 0 30 2 *")
-    assert app.AUTO_SYNC_CRON == "0 0 L 2 *"
+    assert app.config.AUTO_SYNC_CRON == "0 0 L 2 *"
     assert any("last day of the month" in r.getMessage() and "0 0 30 2 *" in r.getMessage()
                for r in caplog.records)
 
@@ -47,5 +47,5 @@ def test_startup_uses_the_corrected_schedule_and_says_so(make_app, caplog):
 def test_ordinary_schedule_starts_without_a_warning(make_app, caplog):
     with caplog.at_level(logging.WARNING, logger="wokearr"):
         app = make_app(AUTO_SYNC_CRON="0 * * * *")
-    assert app.AUTO_SYNC_CRON == "0 * * * *"
+    assert app.config.AUTO_SYNC_CRON == "0 * * * *"
     assert not [r for r in caplog.records if "AUTO_SYNC_CRON" in r.getMessage()]

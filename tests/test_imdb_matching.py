@@ -231,7 +231,7 @@ def wa(make_app):
     ("movie", {"tmdb": "tt0000200"}, None),                              # an ID in the wrong field
 ])
 def test_which_review_a_plex_title_gets(wa, prefix, ids, expected):
-    key, entry = wa.find_score(CACHE, wa._imdb_index(CACHE), prefix, _item(**ids))
+    key, entry = wa.scores.find_score(CACHE, wa.scores._imdb_index(CACHE), prefix, _item(**ids))
     assert key == expected
     assert entry is (CACHE[expected] if expected else None)
 
@@ -239,15 +239,15 @@ def test_which_review_a_plex_title_gets(wa, prefix, ids, expected):
 def test_entry_under_its_tmdb_id_wins_when_two_name_the_same_imdb_id(wa):
     for order in (("movie:tt0000007", "movie:7"), ("movie:7", "movie:tt0000007")):
         cache = {key: {"score": 1 if key == "movie:7" else 2, "imdb_id": "tt0000007"} for key in order}
-        assert wa.find_score(cache, wa._imdb_index(cache), "movie", _item(imdb="tt0000007"))[0] == "movie:7"
+        assert wa.scores.find_score(cache, wa.scores._imdb_index(cache), "movie", _item(imdb="tt0000007"))[0] == "movie:7"
 
 
 def test_odd_guids_and_odd_cache_entries_do_not_break_the_matching(wa):
     item = MagicMock(ratingKey=1, guids=[MagicMock(id=None), MagicMock(id="imdb://"), MagicMock(id=5), MagicMock(id="imdb://tt0000100")])
     cache = dict(CACHE, **{"broken": "not a dict", "movie:1": None, "noprefix": {"imdb_id": "tt0000100"}})
-    assert wa.find_score(cache, wa._imdb_index(cache), "movie", item)[0] == "movie:100"
-    assert wa.find_score(cache, wa._imdb_index(cache), "movie", MagicMock(ratingKey=2, guids=None)) == (None, None)
-    assert wa.find_score({}, {}, "movie", _item(tmdb=1, imdb="tt0000001")) == (None, None)
+    assert wa.scores.find_score(cache, wa.scores._imdb_index(cache), "movie", item)[0] == "movie:100"
+    assert wa.scores.find_score(cache, wa.scores._imdb_index(cache), "movie", MagicMock(ratingKey=2, guids=None)) == (None, None)
+    assert wa.scores.find_score({}, {}, "movie", _item(tmdb=1, imdb="tt0000001")) == (None, None)
 
 
 def _plex(movies, shows):
@@ -267,30 +267,30 @@ LIBRARY = dict(
 
 
 def test_grid_lists_titles_found_by_either_id(wa):
-    wa.CACHE_FILE.write_text(json.dumps(CACHE), encoding="utf-8")
-    with patch.object(wa, "get_plex", return_value=_plex(**LIBRARY)), patch.object(wa, "_release_date", return_value=None):
+    wa.config.CACHE_FILE.write_text(json.dumps(CACHE), encoding="utf-8")
+    with patch.object(wa.plexlib, "get_plex", return_value=_plex(**LIBRARY)), patch.object(wa.plexlib, "_release_date", return_value=None):
         items = wa.app.test_client().get("/api/library").get_json()["items"]
     assert {i["ratingKey"]: i["score"] for i in items} == {1: 10, 2: 20, 5: 30, 6: 40}
     assert {i["ratingKey"]: i["type"] for i in items} == {1: "movie", 2: "movie", 5: "show", 6: "show"}
 
 
 def test_plex_comparison_counts_titles_found_by_either_id_and_indexes_both_ids(wa):
-    wa.CACHE_FILE.write_text(json.dumps(CACHE), encoding="utf-8")
-    with patch.object(wa, "get_plex", return_value=_plex(**LIBRARY)), patch.object(wa, "_seasons_for_show", return_value=[]), \
-            patch.object(wa, "fetch_original_poster_bytes", return_value=(None, False)):
-        stats = wa.sync_library()
+    wa.config.CACHE_FILE.write_text(json.dumps(CACHE), encoding="utf-8")
+    with patch.object(wa.plexlib, "get_plex", return_value=_plex(**LIBRARY)), patch.object(wa.plexlib, "_seasons_for_show", return_value=[]), \
+            patch.object(wa.plexlib, "fetch_original_poster_bytes", return_value=(None, False)):
+        stats = wa.pipeline.sync_library()
     assert stats["matched"] == 4
-    assert wa._load_library_index() == {
+    assert wa.scores._load_library_index() == {
         "movie:100", "movie:tt0000100", "movie:222", "movie:tt0000200", "movie:999", "movie:tt0000999",
         "tv:300", "tv:tt0000300", "tv:444", "tv:tt0000400"}
 
 
 def test_push_selects_titles_found_by_their_imdb_id(wa):
-    wa.CACHE_FILE.write_text(json.dumps(CACHE), encoding="utf-8")
+    wa.config.CACHE_FILE.write_text(json.dumps(CACHE), encoding="utf-8")
     pushed = []
-    with patch.object(wa, "get_plex", return_value=_plex(**LIBRARY)), patch.object(wa, "_seasons_for_show", return_value=[]), \
-            patch.object(wa, "push_to_plex", side_effect=lambda plex, item, entry, *a, **k: pushed.append((item.ratingKey, entry["score"]))):
-        wa.push_pending_to_plex(force=True)
+    with patch.object(wa.plexlib, "get_plex", return_value=_plex(**LIBRARY)), patch.object(wa.plexlib, "_seasons_for_show", return_value=[]), \
+            patch.object(wa.posters, "push_to_plex", side_effect=lambda plex, item, entry, *a, **k: pushed.append((item.ratingKey, entry["score"]))):
+        wa.pipeline.push_pending_to_plex(force=True)
     assert sorted(pushed) == [(1, 10), (2, 20), (5, 30), (6, 40)]
 
 
@@ -304,19 +304,19 @@ def test_push_selects_titles_found_by_their_imdb_id(wa):
     ({"key": "movie:888", "imdb_id": None}, False),
 ])
 def test_score_change_counts_as_yours_by_either_id(wa, change, mine):
-    wa._save_library_index({"movie:100", "movie:tt0000100", "movie:222", "movie:tt0000200"})
-    relevant = wa._report_score_changes([dict(change, title="Example Movie", old=1, new=2)])
+    wa.scores._save_library_index({"movie:100", "movie:tt0000100", "movie:222", "movie:tt0000200"})
+    relevant = wa.scores._report_score_changes([dict(change, title="Example Movie", old=1, new=2)])
     assert bool(relevant) is mine
 
 
 def _refresh(wa, cache, item, result):
-    wa.CACHE_FILE.write_text(json.dumps(cache), encoding="utf-8")
-    (wa.ORIGINALS_DIR / f"{item.ratingKey}.jpg").write_bytes(b"jpg")
+    wa.config.CACHE_FILE.write_text(json.dumps(cache), encoding="utf-8")
+    (wa.config.ORIGINALS_DIR / f"{item.ratingKey}.jpg").write_bytes(b"jpg")
     messages = []
-    with patch.object(wa, "get_plex", return_value=_plex([item], [])), \
+    with patch.object(wa.plexlib, "get_plex", return_value=_plex([item], [])), \
             patch.object(wa.bsc, "extract_one", return_value=result), \
-            patch.object(wa, "push_pending_to_plex", return_value={"pushed": 1, "push_failed": 0}):
-        stats = wa.refresh_titles(log=messages.append, rating_keys=[str(item.ratingKey)])
+            patch.object(wa.pipeline, "push_pending_to_plex", return_value={"pushed": 1, "push_failed": 0}):
+        stats = wa.pipeline.refresh_titles(log=messages.append, rating_keys=[str(item.ratingKey)])
     return stats, messages
 
 
@@ -324,13 +324,13 @@ def test_refresh_of_a_title_found_by_its_imdb_id(wa):
     url = f"{SITE}/movie/b"
     stats, _ = _refresh(wa, CACHE, _item(2, tmdb=222, imdb="tt0000200"),
                         _result(url, None, "movie:tt0000200", 77, "tt0000200"))
-    assert wa.load_cache()["movie:tt0000200"]["score"] == 77 and stats["scores_updated"] == 1
+    assert wa.scores.load_cache()["movie:tt0000200"]["score"] == 77 and stats["scores_updated"] == 1
 
 
 def test_refresh_follows_a_page_that_gained_its_tmdb_link(wa):
     url = f"{SITE}/movie/b"
     stats, _ = _refresh(wa, CACHE, _item(2, tmdb=222, imdb="tt0000200"), _result(url, None, "movie:222", 77, "tt0000200"))
-    cache = wa.load_cache()
+    cache = wa.scores.load_cache()
     assert "movie:tt0000200" not in cache and cache["movie:222"]["score"] == 77
     assert len(cache) == len(CACHE) and stats["scores_updated"] == 1
 
@@ -338,11 +338,11 @@ def test_refresh_follows_a_page_that_gained_its_tmdb_link(wa):
 def test_refresh_refuses_a_page_that_suddenly_names_another_title(wa):
     url = f"{SITE}/movie/b"
     stats, messages = _refresh(wa, CACHE, _item(2, tmdb=222, imdb="tt0000200"), _result(url, None, "movie:888", 77, "tt0000888"))
-    assert wa.load_cache() == CACHE and stats["scores_updated"] == 0
+    assert wa.scores.load_cache() == CACHE and stats["scores_updated"] == 0
     assert any("id_changed" in m for m in messages)
 
 
 def test_refresh_does_not_take_over_another_pages_entry(wa):
     url = f"{SITE}/movie/b"
     stats, messages = _refresh(wa, CACHE, _item(2, tmdb=222, imdb="tt0000200"), _result(url, None, "movie:100", 77, "tt0000200"))
-    assert wa.load_cache() == CACHE and any("id_changed" in m for m in messages)
+    assert wa.scores.load_cache() == CACHE and any("id_changed" in m for m in messages)

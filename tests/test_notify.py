@@ -105,7 +105,7 @@ def test_test_command_needs_a_target_and_says_what_is_wrong(monkeypatch):
 # ------------------------------------------- what the autopilot reports
 
 def _error(wa, stage="score_sync"):
-    return wa._error_record(stage, requests.ConnectionError("isitwokeornot.com unreachable"))
+    return wa.runlog._error_record(stage, requests.ConnectionError("isitwokeornot.com unreachable"))
 
 
 @pytest.mark.parametrize("notify_on, stats, failed, expect_sent, expect_high", [
@@ -120,8 +120,8 @@ def _error(wa, stage="score_sync"):
 ])
 def test_autopilot_notifies_about_what_was_asked_for(make_app, notify_on, stats, failed, expect_sent, expect_high):
     wa = make_app(NOTIFY_URL="gotify://push.example.com/TOKEN123", NOTIFY_ON=notify_on, **PLEX)
-    with patch.object(wa.notify, "send", return_value=True) as send:
-        wa._notify_run(stats, [_error(wa)] if failed else [])
+    with patch.object(wa.pipeline.notify, "send", return_value=True) as send:
+        wa.pipeline._notify_run(stats, [_error(wa)] if failed else [])
     assert send.called is expect_sent
     if expect_sent:
         assert send.call_args.kwargs["high_priority"] is expect_high
@@ -135,20 +135,20 @@ def test_autopilot_notifies_about_what_was_asked_for(make_app, notify_on, stats,
 
 def test_long_lists_are_capped_in_the_notification(make_app):
     wa = make_app(NOTIFY_URL="gotify://push.example.com/TOKEN123", **PLEX)
-    with patch.object(wa.notify, "send", return_value=True) as send:
-        wa._notify_run({"new_titles": [f"Example Movie {n}" for n in range(25)]}, [])
+    with patch.object(wa.pipeline.notify, "send", return_value=True) as send:
+        wa.pipeline._notify_run({"new_titles": [f"Example Movie {n}" for n in range(25)]}, [])
     message = send.call_args.kwargs["message"]
     assert "Example Movie 9" in message and "Example Movie 10" not in message and "15" in message
 
 
 def test_nothing_is_sent_without_a_target_and_a_broken_send_changes_nothing(make_app):
     wa = make_app(**PLEX)
-    with patch.object(wa.notify, "send") as send:
-        wa._notify_run({"new_titles": ["Example Movie"]}, [])
+    with patch.object(wa.pipeline.notify, "send") as send:
+        wa.pipeline._notify_run({"new_titles": ["Example Movie"]}, [])
     assert not send.called
     wa = make_app(NOTIFY_URL="gotify://push.example.com/TOKEN123", **PLEX)
-    with patch.object(wa.notify, "send", side_effect=RuntimeError("boom")):
-        wa._notify_run({"new_titles": ["Example Movie"]}, [])   # must not raise
+    with patch.object(wa.pipeline.notify, "send", side_effect=RuntimeError("boom")):
+        wa.pipeline._notify_run({"new_titles": ["Example Movie"]}, [])   # must not raise
 
 
 # ----------------------------------------------------- the autopilot run
@@ -156,45 +156,45 @@ def test_nothing_is_sent_without_a_target_and_a_broken_send_changes_nothing(make
 def test_autopilot_run_is_recorded_and_reported(make_app):
     wa = make_app(NOTIFY_URL="gotify://push.example.com/TOKEN123", **PLEX)
     calls = []
-    with patch.object(wa, "score_sync", side_effect=lambda **kw: calls.append("score") or {"scores_updated": 3}), \
-            patch.object(wa, "sync_library", side_effect=lambda **kw: calls.append("sync") or {"matched": 5}), \
-            patch.object(wa, "push_pending_to_plex", side_effect=lambda **kw: calls.append("push") or
+    with patch.object(wa.pipeline, "score_sync", side_effect=lambda **kw: calls.append("score") or {"scores_updated": 3}), \
+            patch.object(wa.pipeline, "sync_library", side_effect=lambda **kw: calls.append("sync") or {"matched": 5}), \
+            patch.object(wa.pipeline, "push_pending_to_plex", side_effect=lambda **kw: calls.append("push") or
                          {"pushed": 2, "push_failed": 0, "new_titles": ["Example Movie"]}), \
-            patch.object(wa.notify, "send", return_value=True) as send:
-        stats = wa.autonomous_sync()
+            patch.object(wa.pipeline.notify, "send", return_value=True) as send:
+        stats = wa.pipeline.autonomous_sync()
     assert calls == ["score", "sync", "push"] and stats["pushed"] == 2
-    run = wa.load_runs()[-1]
+    run = wa.runlog.load_runs()[-1]
     assert run["trigger"] == "autopilot" and run["matched"] == 5 and "error" not in run
     assert send.called and "Example Movie" in send.call_args.kwargs["message"]
 
 
 def test_autopilot_keeps_going_without_the_site_but_not_without_plex(make_app):
     wa = make_app(NOTIFY_URL="gotify://push.example.com/TOKEN123", **PLEX)
-    with patch.object(wa, "score_sync", side_effect=requests.ConnectionError("site down")), \
-            patch.object(wa, "sync_library", return_value={"matched": 5}), \
-            patch.object(wa, "push_pending_to_plex", return_value={"pushed": 1, "push_failed": 0}) as push, \
-            patch.object(wa.notify, "send", return_value=True) as send:
-        wa.autonomous_sync()
+    with patch.object(wa.pipeline, "score_sync", side_effect=requests.ConnectionError("site down")), \
+            patch.object(wa.pipeline, "sync_library", return_value={"matched": 5}), \
+            patch.object(wa.pipeline, "push_pending_to_plex", return_value={"pushed": 1, "push_failed": 0}) as push, \
+            patch.object(wa.pipeline.notify, "send", return_value=True) as send:
+        wa.pipeline.autonomous_sync()
     assert push.called, "new Plex titles still get their badge from the scores already known"
-    run = wa.load_runs()[-1]
+    run = wa.runlog.load_runs()[-1]
     assert run["error"] is True and [e["stage"] for e in run["errors"]] == ["score_sync"]
     assert send.call_args.kwargs["high_priority"] is True
 
-    with patch.object(wa, "score_sync", return_value={"scores_updated": 0}), \
-            patch.object(wa, "sync_library", side_effect=requests.ConnectionError("plex down")), \
-            patch.object(wa, "push_pending_to_plex") as push, patch.object(wa.notify, "send", return_value=True):
-        wa.autonomous_sync()
+    with patch.object(wa.pipeline, "score_sync", return_value={"scores_updated": 0}), \
+            patch.object(wa.pipeline, "sync_library", side_effect=requests.ConnectionError("plex down")), \
+            patch.object(wa.pipeline, "push_pending_to_plex") as push, patch.object(wa.pipeline.notify, "send", return_value=True):
+        wa.pipeline.autonomous_sync()
     assert not push.called, "no push without the Plex comparison"
-    assert [e["stage"] for e in wa.load_runs()[-1]["errors"]] == ["sync"]
+    assert [e["stage"] for e in wa.runlog.load_runs()[-1]["errors"]] == ["sync"]
 
 
 def test_autopilot_waits_for_a_running_job_instead_of_overlapping(make_app):
     wa = make_app(**PLEX)
     order = []
-    with patch.object(wa, "_run_all_stages", side_effect=lambda log, progress: order.append("run") or ({}, [])):
+    with patch.object(wa.pipeline, "_run_all_stages", side_effect=lambda log, progress: order.append("run") or ({}, [])):
         import threading
-        with wa._job_lock:
-            worker = threading.Thread(target=wa.autonomous_sync)
+        with wa.pipeline._job_lock:
+            worker = threading.Thread(target=wa.pipeline.autonomous_sync)
             worker.start()
             worker.join(timeout=0.2)
             assert worker.is_alive() and order == []

@@ -26,8 +26,10 @@ def make_app(tmp_path, monkeypatch):
             monkeypatch.setenv(key, value)
         import logsetup
         logsetup._secret_values.clear()
-        import build_score_cache
-        importlib.reload(build_score_cache)
+        # Settings first, then everything built on them, in import order -
+        # each module is reloaded so none keeps state from the previous test
+        for name in ("build_score_cache", "config", "runlog", "scores", "plexlib", "posters", "pipeline"):
+            importlib.reload(importlib.import_module(name))
         import app as module
         return importlib.reload(module)
     return _make

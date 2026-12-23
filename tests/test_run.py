@@ -18,28 +18,28 @@ def _wait(wa, job_id):
 def test_run_all_runs_the_three_stages_and_pushes_only_changes(make_app):
     wa = make_app(PLEX_URL="http://plex.local:32400", PLEX_TOKEN=TOKEN)
     calls = []
-    with patch.object(wa, "score_sync", side_effect=lambda **kw: calls.append("score_sync") or {"scores_updated": 2}), \
-            patch.object(wa, "sync_library", side_effect=lambda **kw: calls.append("sync") or {"matched": 3, "missing_originals": ["X"]}), \
-            patch.object(wa, "push_pending_to_plex", side_effect=lambda **kw: calls.append(("push", kw.get("force"))) or {"pushed": 1, "push_failed": 0}):
+    with patch.object(wa.pipeline, "score_sync", side_effect=lambda **kw: calls.append("score_sync") or {"scores_updated": 2}), \
+            patch.object(wa.pipeline, "sync_library", side_effect=lambda **kw: calls.append("sync") or {"matched": 3, "missing_originals": ["X"]}), \
+            patch.object(wa.pipeline, "push_pending_to_plex", side_effect=lambda **kw: calls.append(("push", kw.get("force"))) or {"pushed": 1, "push_failed": 0}):
         r = wa.app.test_client().post("/api/run", headers=CSRF)
         assert r.status_code == 200
         job = _wait(wa, r.get_json()["job_id"])
     assert calls == ["score_sync", "sync", ("push", None)], "not forced - only new or changed titles"
     assert job["state"] == "done" and job["progress"] == [3, 3] and job["missing_originals"] == ["X"]
-    run = wa.load_runs()[-1]
+    run = wa.runlog.load_runs()[-1]
     assert run["trigger"] == "manual" and run["pushed"] == 1 and "error" not in run
 
 
 def test_run_all_carries_on_after_a_failed_score_sync_and_reports_it(make_app):
     wa = make_app(PLEX_URL="http://plex.local:32400", PLEX_TOKEN=TOKEN)
-    with patch.object(wa, "score_sync", side_effect=RuntimeError("sitemap down")), \
-            patch.object(wa, "sync_library", return_value={"matched": 3}), \
-            patch.object(wa, "push_pending_to_plex", return_value={"pushed": 0, "push_failed": 0}) as push:
+    with patch.object(wa.pipeline, "score_sync", side_effect=RuntimeError("sitemap down")), \
+            patch.object(wa.pipeline, "sync_library", return_value={"matched": 3}), \
+            patch.object(wa.pipeline, "push_pending_to_plex", return_value={"pushed": 0, "push_failed": 0}) as push:
         r = wa.app.test_client().post("/api/run", headers=CSRF)
         job = _wait(wa, r.get_json()["job_id"])
     assert push.called, "Plex stages still run with the stored scores"
     assert job["state"] == "error" and job["error"]
-    run = wa.load_runs()[-1]
+    run = wa.runlog.load_runs()[-1]
     assert run["error"] is True and run["errors"][0]["stage"] == "score_sync"
 
 

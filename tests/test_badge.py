@@ -90,31 +90,31 @@ def test_only_our_own_badge_is_recognised_as_ours(make_app, tmp_path):
     wa = make_app(**PLEX)
     src, out = _poster(tmp_path / "in.jpg"), tmp_path / "out.jpg"
     badge.add_badge(src, 50, str(out))
-    assert wa._is_own_badge(out.read_bytes()) is True
-    assert wa._is_own_badge(open(src, "rb").read()) is False
-    assert wa._is_own_badge(b"not an image") is None and wa._is_own_badge(None) is None
+    assert wa.plexlib._is_own_badge(out.read_bytes()) is True
+    assert wa.plexlib._is_own_badge(open(src, "rb").read()) is False
+    assert wa.plexlib._is_own_badge(b"not an image") is None and wa.plexlib._is_own_badge(None) is None
     foreign = io.BytesIO()
     Image.new("RGB", (10, 10)).save(foreign, "JPEG", comment=b"someone else")
-    assert wa._is_own_badge(foreign.getvalue()) is False
+    assert wa.plexlib._is_own_badge(foreign.getvalue()) is False
 
 
 def test_render_writes_the_branded_poster_and_skips_what_is_unchanged(make_app, tmp_path):
     wa = make_app(**PLEX)
     item = MagicMock(ratingKey=5, parentTitle=None)
     item.title = "Example Movie"
-    _poster(wa.ORIGINALS_DIR / "5.jpg")
-    path = wa.render_branded_image(item, {"score": 86})
-    assert path == wa.BRANDED_DIR / "5.jpg" and wa._is_own_badge(path.read_bytes()) is True
+    _poster(wa.config.ORIGINALS_DIR / "5.jpg")
+    path = wa.posters.render_branded_image(item, {"score": 86})
+    assert path == wa.config.BRANDED_DIR / "5.jpg" and wa.plexlib._is_own_badge(path.read_bytes()) is True
     first = path.read_bytes()
     stamp = path.stat().st_mtime_ns
-    assert wa.render_branded_image(item, {"score": 86}).stat().st_mtime_ns == stamp, "same score: left alone"
-    wa.render_branded_image(item, {"score": 12})
+    assert wa.posters.render_branded_image(item, {"score": 86}).stat().st_mtime_ns == stamp, "same score: left alone"
+    wa.posters.render_branded_image(item, {"score": 12})
     assert path.read_bytes() != first, "new score: rendered again"
-    assert json.loads(wa.RENDERED_STATE_FILE.read_text())["5"][0] == 12
+    assert json.loads(wa.config.RENDERED_STATE_FILE.read_text())["5"][0] == 12
     second = path.read_bytes()
-    wa.render_branded_image(item, {"score": 12}, force=True)
+    wa.posters.render_branded_image(item, {"score": 12}, force=True)
     assert path.read_bytes() == second
-    assert wa._is_own_badge((wa.ORIGINALS_DIR / "5.jpg").read_bytes()) is False, "the original stays clean"
+    assert wa.plexlib._is_own_badge((wa.config.ORIGINALS_DIR / "5.jpg").read_bytes()) is False, "the original stays clean"
 
 
 def test_render_without_a_cached_original_says_so(make_app):
@@ -122,5 +122,5 @@ def test_render_without_a_cached_original_says_so(make_app):
     item = MagicMock(ratingKey=6, parentTitle=None)
     item.title = "Example Movie"
     with pytest.raises(FileNotFoundError):
-        wa.render_branded_image(item, {"score": 50})
-    assert not (wa.BRANDED_DIR / "6.jpg").exists()
+        wa.posters.render_branded_image(item, {"score": 50})
+    assert not (wa.config.BRANDED_DIR / "6.jpg").exists()

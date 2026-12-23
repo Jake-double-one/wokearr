@@ -44,6 +44,15 @@ CACHE_FILE = DATA_DIR / "score_cache.json"
 URL_STATE_FILE = DATA_DIR / "url_state.json"
 FAILED_RETRY_DAYS = 7     # how long a URL that yielded no score is left alone at most
 FAILED_RETRY_MIN_SECONDS = 3600  # ... and at least; the pause doubles from here, see _retry_pause
+# Counts up whenever extract_one learns to read something it couldn't before.
+# A URL that yielded no score under an older number is fetched once more
+# right away instead of waiting out its pause - the reason it failed may be
+# gone (see needs_fetch in build_cache).
+PARSER_VERSION = 2
+# If a run fetches at least this many pages and not one of them has a
+# readable review, the site has most likely changed its pages (see
+# ReviewFormatError) - that must not pass as a quiet run.
+FORMAT_ALARM_MIN_PAGES = 20
 SLEEP_SECONDS = 0.3       # pause between requests per worker
 MAX_WORKERS = 4           # parallel requests - higher = faster, but less polite
 SITEMAP_URL = "https://isitwokeornot.com/sitemaps/titles-1.xml"
@@ -109,6 +118,12 @@ def _get_review_page(url: str) -> requests.Response:
             return r
         url = target
     return r
+
+
+class ReviewFormatError(Exception):
+    """A whole batch of review pages was fetched and none could be read: the
+    site's pages no longer look the way extract_one expects. Raised after
+    the attempt is recorded, so the pages aren't fetched again right away."""
 
 
 class SitemapError(Exception):
@@ -183,6 +198,40 @@ def parse_score(value) -> int | None:
     return value
 
 
+def _meta_description(html: str) -> str:
+    """The page's <meta name="description"> text, "" without one."""
+    for tag in re.findall(r"<meta\b[^>]*>", html):
+        if re.search(r"""\bname\s*=\s*["']description["']""", tag):
+            content = re.search(r"""\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag)
+            if content:
+                return content.group(1) or content.group(2) or ""
+    return ""
+
+
+def review_score(review: dict, html: str) -> int | None:
+    """The score a review page states, None if it states none - or two
+    different ones.
+
+    Until December 2026 it stood in the review's structured data
+    (reviewRating.ratingValue). Since the site dropped that field, it is
+    read from the two places the page still puts it into words: the
+    review text ("... has a woke score of 60%, ...") and the page
+    description ("See the 60% woke score, ..."). One of them is enough;
+    if both are there they have to agree - a score is never guessed."""
+    rating = review.get("reviewRating")
+    if rating is not None:
+        return parse_score(rating.get("ratingValue")) if isinstance(rating, dict) else None
+    body = review.get("reviewBody")
+    found = set()
+    for text, pattern in ((body if isinstance(body, str) else "", r"\bwoke score of (\d{1,3})\s?%"),
+                          (_meta_description(html), r"\b(\d{1,3})\s?% woke score\b")):
+        stated = {int(value) for value in re.findall(pattern, text)}
+        if len(stated) > 1:
+            return None
+        found |= stated
+    return parse_score(found.pop()) if len(found) == 1 else None
+
+
 def clean_title(value) -> str | None:
     """One line of plain text, or None - the title goes into the log, the
     run protocol and notifications."""
@@ -236,7 +285,7 @@ def extract_one(url: str, lastmod: str | None) -> tuple[dict | None, str]:
             media_type, title_id = media_type_from_url(url), imdb_id
             if not media_type or not title_id:
                 return None, "no_id"
-        score = parse_score(review["reviewRating"]["ratingValue"])
+        score = review_score(review, html)
         if score is None:
             return None, "bad_review"
         item = review.get("itemReviewed")
@@ -392,10 +441,11 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
             elif record.get("status") == "ok" and entries_name_their_page and url not in known_lastmod_by_url:
                 return True
             else:
-                if record.get("status") == "no_tmdb_id":
-                    # Written before titles could be filed under their IMDb
-                    # ID: the page may well have a score for us now. Fetched
-                    # once; it comes back as "ok" or under another status.
+                if record.get("status") != "ok" and record.get("parser", 1) < PARSER_VERSION:
+                    # Given up on by a version that could read less than
+                    # this one (no IMDb IDs, no score outside the structured
+                    # data): the page may well have a score for us now.
+                    # Fetched once; the new record carries this version.
                     return True
                 if record.get("status") != "ok":
                     checked = record.get("checked") or 0
@@ -463,6 +513,7 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
             log.debug("No usable score (%s): %s", status, url)
         record = {"lastmod": lastmod, "status": status, "checked": now}
         if status != "ok":
+            record["parser"] = PARSER_VERSION
             # Still the same trouble as last time? Then it began back then
             previous = url_state.get(url) or {}
             began = None
@@ -477,6 +528,14 @@ def build_cache(cache: dict, on_progress=None, skip_existing: bool = True,
         summary = ", ".join(f"{count}x {status}" for status, count in sorted(unresolved.items()))
         log.info("%d URLs without a usable score (%s) - retried with a growing pause, every %d days at most.",
                  sum(unresolved.values()), summary, FAILED_RETRY_DAYS)
+        # Pages that were delivered but couldn't be read - as opposed to
+        # pages that didn't arrive (a network problem, reported elsewhere)
+        unreadable = sum(count for status, count in unresolved.items() if status in ("bad_review", "no_review", "no_id"))
+        if total >= FORMAT_ALARM_MIN_PAGES and unreadable == total:
+            raise ReviewFormatError(
+                f"None of the {total} review pages fetched could be read ({summary}) - isitwokeornot.com has "
+                "probably changed its pages. The scores already stored stay as they are; new and changed "
+                "ones are missing until Wokearr is updated.")
 
     return cache, done
 

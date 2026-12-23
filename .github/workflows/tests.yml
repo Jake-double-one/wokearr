@@ -49,9 +49,13 @@ jobs:
           python -m pip install -U pip setuptools
           pip install -r requirements.txt pip-audit
       - name: Audit installed packages
+        # Advisories that verifiably don't concern Wokearr are listed, each
+        # with its reason, in .github/audit-ignore.txt - and only count for
+        # the exact version pinned there (tools/audit_ignores.py)
         run: |
           set -o pipefail
-          pip-audit --skip-editable 2>&1 | tee audit.txt
+          ignores="$(python tools/audit_ignores.py requirements.txt .github/audit-ignore.txt)"
+          pip-audit --skip-editable $ignores 2>&1 | tee audit.txt
       - name: Report a failed scheduled audit as an issue
         if: failure() && github.event_name == 'schedule'
         env:

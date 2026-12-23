@@ -1,0 +1,9 @@
+# Advisories the dependency audit (tests.yml) does not fail on.
+#
+#   ID  package==version  why it doesn't concern Wokearr
+#
+# An entry only counts while requirements.txt still pins exactly that
+# version - once the package is updated, the advisory is checked again on
+# its own. Every entry needs a reason someone can verify.
+
+CVE-2026-137940  pillow==13.0.0  Crash in ImageMath integer division/modulo. Wokearr never calls ImageMath (tests/test_audit_ignores.py checks that); no fixed Pillow release exists yet.

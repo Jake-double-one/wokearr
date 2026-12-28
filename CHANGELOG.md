@@ -22,6 +22,8 @@ tags on `ghcr.io/jake-double-one/wokearr`.
   - if a score update fetches 20 pages or more and can't read a single one,
     that is now a failed score update: marked in the run protocol and, with
     notifications on, reported - instead of passing as a quiet run.
+- The version in the footer of a released image links to its release notes
+  again. It pointed at the repository's start page instead.
 - **A half-written score database stopped Wokearr for good.** The files in
   `/data` were overwritten in place. A container stopped at that moment, or
   a full disk, could leave a truncated `score_cache.json` - and from then on
@@ -37,6 +39,14 @@ tags on `ghcr.io/jake-double-one/wokearr`.
   button.
 
 ### Changed
+- **The list of reviews is read from the site's sitemap index.** Wokearr
+  knew one fixed list of review pages. isitwokeornot.com grows quickly and
+  splits such lists once they get long; a second one would have gone
+  unnoticed, and with it every title on it. Now every title list the site
+  names is read. With the one list there is today, nothing changes.
+- Releases are cut by the repository itself: a version at the top of this
+  file is tagged, built and published with its section as the release
+  notes, so the three always belong together.
 - Under the hood: the main program file had grown past 2000 lines and is
   now seven modules by subject (settings, the stages and the autopilot,
   score matching, Plex, posters, run protocol, web). Nothing changes in

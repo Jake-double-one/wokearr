@@ -56,6 +56,11 @@ FORMAT_ALARM_MIN_PAGES = 20
 SLEEP_SECONDS = 0.3       # pause between requests per worker
 MAX_WORKERS = 4           # parallel requests - higher = faster, but less polite
 SITEMAP_URL = "https://isitwokeornot.com/sitemaps/titles-1.xml"
+# The site's sitemap index names every title sitemap. There is one so far,
+# but the site grows fast, and the people sitemaps were already split
+# (people-1, -2, -3): titles-2.xml must not go unnoticed when it comes.
+SITEMAP_INDEX_URL = "https://isitwokeornot.com/sitemap.xml"
+MAX_TITLE_SITEMAPS = 20       # far more than the site needs - a broken index must not start a crawl
 SITEMAP_TIMEOUT = 30          # seconds per attempt
 SITEMAP_ATTEMPTS = 2          # one retry - a single slow response shouldn't cost the whole run
 SITEMAP_RETRY_PAUSE = 15      # seconds between attempts
@@ -140,11 +145,37 @@ def _is_retryable(exc: requests.RequestException) -> bool:
     return status is not None and (status >= 500 or status == 429)
 
 
-def _fetch_sitemap() -> str:
+def _title_sitemaps() -> list[str]:
+    """The title sitemaps the site's index lists, in order. Just SITEMAP_URL
+    if the index can't be fetched or names none - then everything is as it
+    was before the index was read at all."""
+    try:
+        resp = requests.get(SITEMAP_INDEX_URL, headers=HEADERS, timeout=SITEMAP_TIMEOUT, stream=True)
+        resp.raise_for_status()
+        text = _text(resp, MAX_PAGE_BYTES)
+    except requests.RequestException as e:
+        log.debug("Sitemap index not available (%s: %s) - using %s.", type(e).__name__, e, SITEMAP_URL)
+        return [SITEMAP_URL]
+    numbered = {}
+    for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", text):
+        # Only title sitemaps on the site itself - the index is external input
+        match = re.fullmatch(r"/sitemaps/titles-(\d{1,4})\.xml", urlsplit(loc).path) if is_review_url(loc) else None
+        if match and not urlsplit(loc).query:
+            numbered.setdefault(int(match.group(1)), loc)
+    found = [numbered[n] for n in sorted(numbered)]
+    if not found:
+        return [SITEMAP_URL]
+    if len(found) > MAX_TITLE_SITEMAPS:
+        log.warning("The sitemap index lists %d title sitemaps - reading the first %d only.", len(found), MAX_TITLE_SITEMAPS)
+        found = found[:MAX_TITLE_SITEMAPS]
+    return found
+
+
+def _fetch_sitemap(url: str = SITEMAP_URL) -> str:
     for attempt in range(1, SITEMAP_ATTEMPTS + 1):
         started = time.monotonic()
         try:
-            resp = requests.get(SITEMAP_URL, headers=HEADERS, timeout=SITEMAP_TIMEOUT, stream=True)
+            resp = requests.get(url, headers=HEADERS, timeout=SITEMAP_TIMEOUT, stream=True)
             resp.raise_for_status()
             text = _text(resp, MAX_SITEMAP_BYTES)
             log.debug("Sitemap fetched in %.1fs (%d KB).", time.monotonic() - started, len(text) // 1024)
@@ -157,23 +188,29 @@ def _fetch_sitemap() -> str:
                 time.sleep(SITEMAP_RETRY_PAUSE)
                 continue
             raise SitemapError(
-                f"Sitemap fetch failed after {elapsed:.1f}s (attempt {attempt}/{SITEMAP_ATTEMPTS}): {SITEMAP_URL}"
+                f"Sitemap fetch failed after {elapsed:.1f}s (attempt {attempt}/{SITEMAP_ATTEMPTS}): {url}"
             ) from e
     raise AssertionError("unreachable")
 
 
 def get_title_urls() -> list[tuple[str, str | None]]:
-    """Returns (url, lastmod) per sitemap entry. lastmod is None if the
-    sitemap doesn't give one for that URL. Raises SitemapError if the sitemap
+    """Returns (url, lastmod) per sitemap entry, over all title sitemaps the
+    site's index lists (see _title_sitemaps). lastmod is None if the sitemap
+    doesn't give one for that URL. Raises SitemapError if a title sitemap
     can't be fetched, after one retry for transient errors."""
-    text = _fetch_sitemap()
-    entries = []
-    for block in re.findall(r"<url>(.*?)</url>", text, re.S):
-        loc_match = re.search(r"<loc>([^<]+)</loc>", block)
-        if not loc_match:
-            continue
-        lastmod_match = re.search(r"<lastmod>([^<]+)</lastmod>", block)
-        entries.append((loc_match.group(1), lastmod_match.group(1) if lastmod_match else None))
+    sitemaps = _title_sitemaps()
+    if len(sitemaps) > 1:
+        log.debug("Reading %d title sitemaps.", len(sitemaps))
+    entries, seen = [], set()
+    for sitemap in sitemaps:
+        text = _fetch_sitemap(sitemap)
+        for block in re.findall(r"<url>(.*?)</url>", text, re.S):
+            loc_match = re.search(r"<loc>([^<]+)</loc>", block)
+            if not loc_match or loc_match.group(1) in seen:
+                continue
+            seen.add(loc_match.group(1))
+            lastmod_match = re.search(r"<lastmod>([^<]+)</lastmod>", block)
+            entries.append((loc_match.group(1), lastmod_match.group(1) if lastmod_match else None))
     return entries
 
 

@@ -41,3 +41,45 @@ Do not create tags or releases any other way - the tag, the images and the
 release notes then no longer come from the same commit. Version numbers:
 patch for fixes and dependency updates, minor for anything a user has to
 learn or gets new.
+
+## Weekly maintenance without supervision
+
+Agreed with the maintainer on 2026-12-28. A scheduled run checks for news
+once a week (Dependabot pull requests, the dependency audit, outdated
+packages, whether isitwokeornot.com can still be read), builds in what
+there is, tests it and sorts every change into one of three tiers. The
+maintainer updates the running installation by hand, so each release has to
+install by just pulling the image.
+
+**Automatic** - build in, test, merge, release:
+- updates of packages, the base image and GitHub Actions that need nothing
+  changed in an installation; security fixes; adjustments to changes on
+  isitwokeornot.com; bug fixes.
+- A major version of a dependency only if a comparison of old against new,
+  for the way Wokearr uses it, shows no difference. Otherwise: ask first.
+
+**Automatic, with a migration** - as above, released as a minor version
+with an upgrade note:
+- changes to the data in `/data` that convert themselves on the first
+  start - and only once that conversion is tested from an old state.
+
+**Ask first** - prepare the pull request and its test image, do not merge,
+tell the maintainer:
+- anything that needs a change to the compose file or an environment
+  variable; new features and visible changes to the UI; anything that
+  deletes in Plex or uploads differently; changes to the login or to
+  security defaults.
+- Whenever in doubt: a red check, a test that can't be run, a change that
+  doesn't clearly belong to a tier.
+
+**Releases:** one per run at most, when something was merged that someone
+running Wokearr notices or that concerns security; plain upkeep too, but
+not more than once a week. Patch version for the first tier, minor for the
+second.
+
+**Telling the maintainer:** only when a release was published or a decision
+is waiting. A run that finds nothing stays quiet.
+
+**Never,** in any tier: switch off or weaken a test or the audit to get a
+green run; rewrite history; merge with a failing check; publish anything
+that breaks the rule about titles above.

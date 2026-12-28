@@ -1,0 +1,66 @@
+name: Release
+
+# A release is a version heading at the top of CHANGELOG.md. When such a
+# commit reaches main and that version has no tag yet, this workflow builds
+# the versioned images, tags the commit and publishes the GitHub release
+# with that section of the changelog as its text (tools/release.py).
+#
+# While the top section is "[Unreleased]", nothing happens. To cut a
+# release: `python tools/release.py finalize CHANGELOG.md vX.Y.Z`, then
+# merge that change.
+on:
+  push:
+    branches: ["main"]
+    paths: ["CHANGELOG.md"]
+  # To retry a release whose run failed half-way
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  pending:
+    # Is there a version at the top of the changelog that has no tag yet?
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pending.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version waiting to be released
+        id: pending
+        run: |
+          tags="$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##')"
+          version="$(python3 tools/release.py pending CHANGELOG.md $tags)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "${version:-nothing} to release"
+
+  images:
+    # First, so a release is never announced without its image
+    needs: pending
+    if: needs.pending.outputs.version != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-publish.yml
+    with:
+      version: ${{ needs.pending.outputs.version }}
+
+  publish:
+    needs: [pending, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # creates the tag and the release
+    env:
+      VERSION: ${{ needs.pending.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Release notes from the changelog
+        run: python3 tools/release.py notes CHANGELOG.md "$VERSION" --image "ghcr.io/${GITHUB_REPOSITORY,,}" > notes.md
+      - name: Tag the commit and publish the release
+        run: gh release create "$VERSION" --target "$GITHUB_SHA" --title "wokearr-$VERSION" --notes-file notes.md

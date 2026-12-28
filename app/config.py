@@ -55,14 +55,12 @@ if BADGE_COLOR_SCHEME not in COLOR_SCHEMES:
 APP_VERSION = os.environ.get("APP_VERSION", "").strip() or "dev"
 BUILD_DATE = os.environ.get("BUILD_DATE", "").strip()
 
-# Project home, linked from the version in the footer. A tagged version points
-# at its release notes, anything else (latest/dev) at the repository.
+# Project home, linked from the version in the footer. A released version
+# points at its release notes, anything else (latest/dev) at the repository.
+# The image of a release carries its version without the "v" of the tag.
 REPO_URL = "https://github.com/Jake-double-one/wokearr"
-VERSION_URL = (
-    f"{REPO_URL}/releases/tag/{APP_VERSION}"
-    if re.fullmatch(r"v\d+(\.\d+)*", APP_VERSION)
-    else REPO_URL
-)
+_released = re.fullmatch(r"v?(\d+(?:\.\d+)+)", APP_VERSION)
+VERSION_URL = f"{REPO_URL}/releases/tag/v{_released.group(1)}" if _released else REPO_URL
 
 # How long run-protocol entries are kept: "<number><unit>" with d(ays),
 # w(eeks) or m(onths, 30 days). "0" keeps everything (up to the hard cap).

@@ -177,3 +177,85 @@ def test_failed_sitemap_releases_cooldown(make_app):
         with pytest.raises(module.SitemapError):
             wa.pipeline.score_sync()
     assert wa.pipeline._reserve_rebuild_slot() == 0.0
+
+
+# ------------------------------------------------- the site's sitemap index
+
+SITE = "https://isitwokeornot.com"
+
+
+def _sitemap_site(pages: dict, failing=()):
+    """requests.get stand-in: pages maps URL -> body; failing URLs raise."""
+    fetched = []
+
+    def get(url, **kw):
+        fetched.append(url)
+        if url in failing or url not in pages:
+            raise requests.ConnectionError(f"no {url}")
+        body = pages[url].encode()
+        resp = MagicMock(status_code=200, encoding="utf-8", iter_content=lambda chunk_size: iter([body]))
+        resp.raise_for_status = lambda: None
+        return resp
+
+    return get, fetched
+
+
+def _index(*locs):
+    return "<sitemapindex>" + "".join(f"<sitemap><loc>{loc}</loc></sitemap>" for loc in locs) + "</sitemapindex>"
+
+
+def _urls(*slugs):
+    return "".join(f"<url><loc>{SITE}/movie/{s}</loc><lastmod>2026-01-0{n}</lastmod></url>" for n, s in enumerate(slugs, 1))
+
+
+def test_every_title_sitemap_in_the_index_is_read(bsc):
+    get, fetched = _sitemap_site({
+        bsc.SITEMAP_INDEX_URL: _index(f"{SITE}/sitemaps/content.xml", f"{SITE}/sitemaps/titles-2.xml",
+                                      f"{SITE}/sitemaps/titles-1.xml", f"{SITE}/sitemaps/people-1.xml"),
+        f"{SITE}/sitemaps/titles-1.xml": _urls("a", "b"),
+        f"{SITE}/sitemaps/titles-2.xml": _urls("c", "b"),      # "b" listed twice: counted once
+    })
+    with patch.object(bsc.requests, "get", side_effect=get):
+        entries = bsc.get_title_urls()
+    assert [u.rsplit("/", 1)[1] for u, _ in entries] == ["a", "b", "c"]
+    assert entries[0] == (f"{SITE}/movie/a", "2026-01-01")
+    assert fetched == [bsc.SITEMAP_INDEX_URL, f"{SITE}/sitemaps/titles-1.xml", f"{SITE}/sitemaps/titles-2.xml"]
+    assert not any("people" in u or "content" in u for u in fetched)
+
+
+@pytest.mark.parametrize("index", [
+    None,                                                        # the index can't be fetched
+    "<sitemapindex></sitemapindex>",
+    "not xml at all",
+    _index("https://evil.example/sitemaps/titles-1.xml", "http://isitwokeornot.com/sitemaps/titles-2.xml",
+           f"{SITE}/sitemaps/titles-3.xml?x=1", f"{SITE}/sitemaps/../admin/titles-4.xml", f"{SITE}/titles-5.xml",
+           "https://user:pw@isitwokeornot.com/sitemaps/titles-6.xml"),
+])
+def test_without_a_usable_index_the_known_sitemap_is_read_as_before(bsc, index):
+    pages = {bsc.SITEMAP_URL: _urls("a")}
+    if index is not None:
+        pages[bsc.SITEMAP_INDEX_URL] = index
+    get, fetched = _sitemap_site(pages)
+    with patch.object(bsc.requests, "get", side_effect=get):
+        assert bsc.get_title_urls() == [(f"{SITE}/movie/a", "2026-01-01")]
+    assert fetched == [bsc.SITEMAP_INDEX_URL, bsc.SITEMAP_URL], "nothing foreign is ever requested"
+
+
+def test_a_title_sitemap_that_cannot_be_fetched_fails_the_update(bsc):
+    get, _ = _sitemap_site({
+        bsc.SITEMAP_INDEX_URL: _index(f"{SITE}/sitemaps/titles-1.xml", f"{SITE}/sitemaps/titles-2.xml"),
+        f"{SITE}/sitemaps/titles-1.xml": _urls("a"),
+    })
+    with patch.object(bsc.requests, "get", side_effect=get), pytest.raises(bsc.SitemapError) as error:
+        bsc.get_title_urls()
+    assert "titles-2.xml" in str(error.value)
+
+
+def test_an_absurdly_long_index_does_not_start_a_crawl(bsc):
+    locs = [f"{SITE}/sitemaps/titles-{n}.xml" for n in range(1, 60)]
+    pages = {loc: _urls(f"t{n}") for n, loc in enumerate(locs)}
+    pages[bsc.SITEMAP_INDEX_URL] = _index(*locs)
+    get, fetched = _sitemap_site(pages)
+    with patch.object(bsc.requests, "get", side_effect=get):
+        entries = bsc.get_title_urls()
+    assert len(fetched) == 1 + bsc.MAX_TITLE_SITEMAPS and len(entries) == bsc.MAX_TITLE_SITEMAPS

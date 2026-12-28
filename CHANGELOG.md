@@ -3,7 +3,7 @@
 All notable changes to Wokearr, newest first. Version numbers match the image
 tags on `ghcr.io/jake-double-one/wokearr`.
 
-## [Unreleased]
+## [v0.7.2] – 2026-12-28
 
 ### Fixed
 - **Scores stopped updating after isitwokeornot.com changed its pages.**
@@ -64,6 +64,14 @@ tags on `ghcr.io/jake-double-one/wokearr`.
   concern Wokearr (`.github/audit-ignore.txt`, each entry with its reason).
   An entry only counts for the exact version pinned and lapses with the
   next update of that package.
+
+### Upgrade note
+Nothing to configure - pull the new image. The first score update after
+the upgrade takes a few minutes longer: it fetches once more the review
+pages that couldn't be read since 19 December. Scores that changed on
+isitwokeornot.com in the meantime arrive with it, the affected posters get
+their new badge with the following push, and with notifications for
+changes turned on that run reports them.
 
 ## [v0.7.1] – 2026-12-18
 
@@ -600,6 +608,7 @@ Note: the tag `v0.2` points at the same commit as `v0.2.2` – an accidental
 duplicate, not a separate release.
 
 [Unreleased]: https://github.com/Jake-double-one/wokearr/compare/v0.5.0...main
+[v0.7.2]: https://github.com/Jake-double-one/wokearr/compare/v0.7.1...v0.7.2
 [v0.7.1]: https://github.com/Jake-double-one/wokearr/compare/v0.7.0...v0.7.1
 [v0.7.0]: https://github.com/Jake-double-one/wokearr/compare/v0.6.1...v0.7.0
 [v0.6.1]: https://github.com/Jake-double-one/wokearr/compare/v0.6.0...v0.6.1

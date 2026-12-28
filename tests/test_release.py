@@ -180,6 +180,8 @@ def test_the_release_workflow_and_the_tool_agree():
     assert "uses: ./.github/workflows/docker-publish.yml" in workflow
     publish = (ROOT / ".github" / "workflows" / "docker-publish.yml").read_text(encoding="utf-8")
     assert "workflow_call:" in publish and "inputs.version" in publish
+    # "latest" is written by the push to main only - never by the release build of the same commit
+    assert "latest=false" in publish and "type=raw,value=latest,enable=" in publish and "inputs.version == ''" in publish
 
 
 @pytest.mark.parametrize("app_version, link", [
